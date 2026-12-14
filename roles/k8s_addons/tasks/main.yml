@@ -1,0 +1,59 @@
+---
+# ---------------------------------------------------------------------------
+# Node labels from host_vars (node_labels)
+# ---------------------------------------------------------------------------
+- name: Label nodes
+  ansible.builtin.command:
+    argv: >-
+      {{ ['kubectl', '--kubeconfig', '/etc/kubernetes/admin.conf', 'label', 'node', item, '--overwrite']
+         + (k8s_addons_labels.keys() | zip(k8s_addons_labels.values()) | map('join', '=') | list) }}
+  loop: "{{ groups['k8s_cluster'] }}"
+  vars:
+    k8s_addons_labels: "{{ hostvars[item].node_labels | default({}) }}"
+  when: k8s_addons_labels | length > 0
+  register: k8s_addons_label_result
+  changed_when: "' labeled' in k8s_addons_label_result.stdout"
+
+# ---------------------------------------------------------------------------
+# Multus (thick plugin) + workload-plane attachments
+# ---------------------------------------------------------------------------
+- name: Workload plane
+  when: workload_plane_enabled | bool
+  block:
+    - name: Download Multus v{{ multus_version }}
+      ansible.builtin.get_url:
+        url: "{{ k8s_addons_multus_url }}"
+        dest: "{{ k8s_addons_dir }}/multus-{{ multus_version }}-thick.yml"
+        mode: "0644"
+
+    - name: Pin the Multus image tag
+      ansible.builtin.replace:
+        path: "{{ k8s_addons_dir }}/multus-{{ multus_version }}-thick.yml"
+        regexp: 'image: ghcr\.io/k8snetworkplumbingwg/multus-cni:\S+'
+        replace: "image: {{ k8s_addons_multus_image }}"
+
+    - name: Raise the Multus daemon memory request/limit
+      ansible.builtin.replace:
+        path: "{{ k8s_addons_dir }}/multus-{{ multus_version }}-thick.yml"
+        regexp: 'memory: "50Mi"'
+        replace: 'memory: "{{ k8s_addons_multus_memory }}"'
+
+    - name: Apply Multus
+      ansible.builtin.command: "{{ k8s_addons_kubectl }} apply -f {{ k8s_addons_dir }}/multus-{{ multus_version }}-thick.yml"
+      register: k8s_addons_multus_apply
+      changed_when: "'created' in k8s_addons_multus_apply.stdout or 'configured' in k8s_addons_multus_apply.stdout"
+
+    - name: Wait for Multus on every node
+      ansible.builtin.command: "{{ k8s_addons_kubectl }} -n kube-system rollout status ds/kube-multus-ds --timeout=300s"
+      changed_when: false
+
+    - name: Render workload-plane NetworkAttachmentDefinitions
+      ansible.builtin.template:
+        src: workload-nads.yaml.j2
+        dest: "{{ k8s_addons_dir }}/workload-nads.yaml"
+        mode: "0644"
+
+    - name: Apply workload-plane NetworkAttachmentDefinitions
+      ansible.builtin.command: "{{ k8s_addons_kubectl }} apply -f {{ k8s_addons_dir }}/workload-nads.yaml"
+      register: k8s_addons_nad_apply
+      changed_when: "'created' in k8s_addons_nad_apply.stdout or 'configured' in k8s_addons_nad_apply.stdout"

@@ -1,0 +1,134 @@
+---
+# Replace one WORKER guest with a fresh one and put it back into the mesh and
+# the cluster. The control-plane guest is refused (it holds etcd).
+#   make rebuild-vm VM=k8s-w2
+- name: Rebuild - checks, drain and remove the node from Kubernetes
+  hosts: k8s_control_plane
+  become: true
+  gather_facts: false
+  vars:
+    confirm_rebuild: "no"
+    kubectl: kubectl --kubeconfig /etc/kubernetes/admin.conf
+  tasks:
+    - name: Only workers, and only with confirmation
+      ansible.builtin.assert:
+        that:
+          - rebuild_vm is defined
+          - rebuild_vm in groups['k8s_workers']
+          - confirm_rebuild == 'yes'
+        fail_msg: "Usage: -e rebuild_vm=<worker> -e confirm_rebuild=yes (control-plane rebuilds are not supported)"
+        quiet: true
+
+    - name: Drain the node
+      ansible.builtin.command: >-
+        {{ kubectl }} drain {{ rebuild_vm }} --ignore-daemonsets --delete-emptydir-data --force --timeout=180s
+      register: rebuild_drain
+      failed_when: rebuild_drain.rc != 0 and 'not found' not in rebuild_drain.stderr
+      changed_when: rebuild_drain.rc == 0
+
+    - name: Delete the Node object
+      ansible.builtin.command: "{{ kubectl }} delete node {{ rebuild_vm }} --ignore-not-found"
+      changed_when: true
+
+- name: Rebuild - drop the peers' SAs to the old guest
+  hosts: "k8s_cluster:!{{ rebuild_vm | default('none') }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Terminate IKE_SAs shared with {{ rebuild_vm }}
+      ansible.builtin.command: swanctl --terminate --ike {{ item.name }} --force --timeout 5
+      loop: >-
+        {{ ipsec_tunnels
+           | selectattr('initiator', 'in', [inventory_hostname, rebuild_vm])
+           | selectattr('responder', 'in', [inventory_hostname, rebuild_vm]) | list }}
+      loop_control:
+        label: "{{ item.name }}"
+      register: rebuild_terminate
+      failed_when: false
+      changed_when: rebuild_terminate.rc == 0
+
+- name: Rebuild - remove the guest
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Stop and undefine {{ rebuild_vm }}
+      ansible.builtin.shell: |
+        set -o pipefail
+        if virsh dominfo {{ rebuild_vm }} >/dev/null 2>&1; then
+          virsh destroy {{ rebuild_vm }} 2>/dev/null || true
+          virsh undefine {{ rebuild_vm }} --nvram --snapshots-metadata
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Delete disk and seed
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ libvirt_image_dir }}/{{ rebuild_vm }}.qcow2"
+        - "{{ vm_seed_dir }}/{{ rebuild_vm }}"
+
+    - name: Forget the old SSH host key
+      ansible.builtin.known_hosts:
+        name: "{{ hostvars[rebuild_vm].node_mgmt_ip }}"
+        state: absent
+      become: false
+
+- name: Rebuild - recreate the guest (existing guests are left alone)
+  ansible.builtin.import_playbook: 10-hypervisor.yml
+
+- name: Rebuild - base OS, guard and Kubernetes packages on the new guest
+  hosts: "{{ rebuild_vm | default('none') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - role: node_base
+    - role: node_network
+    - role: ipsec_guard
+    - role: k8s_node
+
+# PKI + strongSwan on every node: idempotent on the peers, and the role's
+# final bring-up step makes each initiator re-initiate what is missing.
+- name: Rebuild - certificates and the whole mesh
+  hosts: k8s_cluster
+  become: true
+  roles:
+    - role: ipsec_pki
+    - role: strongswan
+
+- name: Rebuild - join the new guest
+  hosts: "{{ rebuild_vm | default('none') }}"
+  become: true
+  pre_tasks:
+    - name: Create a short-lived bootstrap token on the control plane
+      ansible.builtin.command: kubeadm token create --ttl 30m --description "{{ lab_name }} worker rejoin"
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      register: k8s_join_token_cmd
+      changed_when: true
+      no_log: true
+
+    - name: Discovery hash of the cluster CA
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt \
+          | openssl pkey -pubin -outform der \
+          | openssl dgst -sha256 -hex | sed 's/^.* //'
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      register: k8s_join_ca_hash_cmd
+      changed_when: false
+
+    - name: Join facts
+      ansible.builtin.set_fact:
+        k8s_join_token: "{{ k8s_join_token_cmd.stdout | trim }}"
+        k8s_join_ca_hash: "sha256:{{ k8s_join_ca_hash_cmd.stdout | trim }}"
+      no_log: true
+  roles:
+    - role: k8s_worker
+
+- name: Rebuild - labels and add-ons
+  ansible.builtin.import_playbook: 50-addons.yml

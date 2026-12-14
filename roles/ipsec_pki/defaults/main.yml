@@ -1,0 +1,10 @@
+---
+ipsec_pki_swanctl_dir: "{{ sysroot }}/etc/swanctl"
+ipsec_pki_node_key: "{{ ipsec_pki_swanctl_dir }}/private/{{ inventory_hostname }}.key"
+ipsec_pki_node_cert: "{{ ipsec_pki_swanctl_dir }}/x509/{{ inventory_hostname }}.pem"
+ipsec_pki_node_ca: "{{ ipsec_pki_swanctl_dir }}/x509ca/{{ ipsec_ca_file_name }}"
+# Where the controller keeps a copy of each issued certificate. render.yml
+# points this into the render directory so offline renders never touch the
+# records of a real deployment.
+ipsec_pki_issued_dir: "{{ ipsec_pki_dir }}/issued"
+ipsec_pki_issued_cert: "{{ ipsec_pki_issued_dir }}/{{ inventory_hostname }}.pem"

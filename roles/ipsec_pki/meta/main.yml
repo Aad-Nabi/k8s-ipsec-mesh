@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: ipsec_pki
+  author: kvm-k8s-ipsec-mesh contributors
+  description: Lab CA on the controller; per-node ECDSA P-384 keys and certificates for strongSwan
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

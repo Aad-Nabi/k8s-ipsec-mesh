@@ -1,0 +1,18 @@
+---
+# VM2 - worker "edge" (e.g. RAN / access workloads)
+ansible_host: 192.168.150.12
+node_mgmt_ip: 192.168.150.12
+node_cluster_ip: 10.250.10.12
+node_workload_cidr: 10.251.2.0/24
+
+vm_vcpus: 4
+vm_memory_mib: 8192
+vm_disk_gb: 60
+
+# vm_cpuset: [4, 44, 6, 46]
+# vm_numa_node: 0
+# vm_emulator_cpuset: "0-3,40-43"
+# vm_hugepages_1g: true          # needs 1 GiB pages reserved on the host, see docs/performance.md
+
+node_labels:
+  node.k8slab.io/plane: edge

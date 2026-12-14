@@ -1,0 +1,40 @@
+# {{ ansible_managed }}
+# One NetworkAttachmentDefinition per node: the bridge is the same name (wl0)
+# everywhere, but each node routes its own /24 and has its own gateway.
+# Pods request a fixed address with:
+#   k8s.v1.cni.cncf.io/networks: '[{"name":"wl-<node>","ips":["10.251.x.y/24"]}]'
+# and must be scheduled on that node (nodeName or nodeSelector).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ k8s_addons_workload_namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+{% for node in groups['k8s_cluster'] %}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: wl-{{ node }}
+  namespace: {{ k8s_addons_workload_namespace }}
+spec:
+  config: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "wl-{{ node }}",
+      "type": "bridge",
+      "bridge": "{{ if_workload }}",
+      "isGateway": false,
+      "ipMasq": false,
+      "hairpinMode": false,
+      "mtu": {{ workload_mtu }},
+      "capabilities": { "ips": true },
+      "ipam": {
+        "type": "static",
+        "routes": [
+          { "dst": "{{ workload_supernet }}", "gw": "{{ hostvars[node].node_workload_gateway }}" }
+        ]
+      }
+    }
+{% endfor %}

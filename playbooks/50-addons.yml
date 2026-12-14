@@ -1,0 +1,6 @@
+---
+- name: Add-ons - node labels, Multus and the workload-plane attachments
+  hosts: k8s_control_plane
+  become: true
+  roles:
+    - role: k8s_addons

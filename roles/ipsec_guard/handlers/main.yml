@@ -1,0 +1,7 @@
+---
+- name: Reload ipsec guard
+  ansible.builtin.systemd_service:
+    name: ipsec-guard.service
+    state: reloaded
+    daemon_reload: true
+  when: not (render_only | bool)

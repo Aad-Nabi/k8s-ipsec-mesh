@@ -1,0 +1,133 @@
+---
+# ---------------------------------------------------------------------------
+# Lab CA on the controller (run once). ECDSA P-384, pathlen 0, no name
+# constraints: strongSwan 5.9.13 (Ubuntu 24.04) evaluates several permitted
+# DNS constraints as AND instead of OR (fixed upstream in 5.9.14), so a CA
+# that constrains more than one domain rejects valid leaves.
+# ---------------------------------------------------------------------------
+- name: CA | Directories on the controller
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ ipsec_pki_dir }}"
+    - "{{ ipsec_pki_issued_dir }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: CA | Private key
+  community.crypto.openssl_privatekey:
+    path: "{{ ipsec_pki_dir }}/ca.key"
+    type: ECC
+    curve: secp384r1
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: CA | Signing request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ ipsec_pki_dir }}/ca.key"
+    common_name: "{{ ipsec_ca_common_name }}"
+    use_common_name_for_san: false
+    basic_constraints: ["CA:TRUE", "pathlen:0"]
+    basic_constraints_critical: true
+    key_usage: [keyCertSign, cRLSign]
+    key_usage_critical: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: ipsec_pki_ca_csr
+  changed_when: false
+
+- name: CA | Self-signed certificate
+  community.crypto.x509_certificate:
+    path: "{{ ipsec_pki_dir }}/ca.pem"
+    privatekey_path: "{{ ipsec_pki_dir }}/ca.key"
+    csr_content: "{{ ipsec_pki_ca_csr.csr }}"
+    provider: selfsigned
+    selfsigned_not_after: "{{ ipsec_ca_validity }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+# ---------------------------------------------------------------------------
+# Node certificates. The private key is generated ON THE NODE and never
+# leaves it; the CSR travels to the controller, the certificate comes back.
+# ---------------------------------------------------------------------------
+- name: Node | swanctl directories
+  ansible.builtin.file:
+    path: "{{ ipsec_pki_swanctl_dir }}/{{ item.dir }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { dir: private, mode: "0700" }
+    - { dir: x509, mode: "0755" }
+    - { dir: x509ca, mode: "0755" }
+    - { dir: conf.d, mode: "0755" }
+  loop_control:
+    label: "{{ item.dir }}"
+
+- name: Node | Private key (generated on the node)
+  community.crypto.openssl_privatekey:
+    path: "{{ ipsec_pki_node_key }}"
+    type: ECC
+    curve: secp384r1
+    mode: "0600"
+  notify: Reload strongswan credentials
+
+- name: Node | Signing request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ ipsec_pki_node_key }}"
+    common_name: "{{ ipsec_local_id }}"
+    subject_alt_name:
+      - "DNS:{{ ipsec_local_id }}"
+      - "IP:{{ node_cluster_ip }}"
+    key_usage: [digitalSignature]
+    key_usage_critical: true
+    extended_key_usage: [serverAuth, clientAuth]
+  register: ipsec_pki_node_csr
+  changed_when: false
+
+- name: Node | Is the issued certificate due for renewal?
+  community.crypto.x509_certificate_info:
+    path: "{{ ipsec_pki_issued_cert }}"
+    valid_at:
+      renewal: "{{ ipsec_cert_renew_before }}"
+  delegate_to: localhost
+  become: false
+  register: ipsec_pki_issued_info
+  failed_when: false
+
+- name: Node | Sign with the lab CA
+  community.crypto.x509_certificate:
+    path: "{{ ipsec_pki_issued_cert }}"
+    csr_content: "{{ ipsec_pki_node_csr.csr }}"
+    provider: ownca
+    ownca_path: "{{ ipsec_pki_dir }}/ca.pem"
+    ownca_privatekey_path: "{{ ipsec_pki_dir }}/ca.key"
+    ownca_not_after: "{{ ipsec_cert_validity }}"
+    ownca_digest: sha384
+    force: >-
+      {{ (ipsec_force_cert_renewal | bool)
+         or (ipsec_pki_issued_info.valid_at is defined and not ipsec_pki_issued_info.valid_at.renewal) }}
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+
+- name: Node | Install certificate
+  ansible.builtin.copy:
+    src: "{{ ipsec_pki_issued_cert }}"
+    dest: "{{ ipsec_pki_node_cert }}"
+    mode: "0644"
+  notify: Reload strongswan credentials
+
+- name: Node | Install CA certificate (trust anchor)
+  ansible.builtin.copy:
+    src: "{{ ipsec_pki_dir }}/ca.pem"
+    dest: "{{ ipsec_pki_node_ca }}"
+    mode: "0644"
+  notify: Reload strongswan credentials

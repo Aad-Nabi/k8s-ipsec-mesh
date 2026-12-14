@@ -1,0 +1,8 @@
+---
+- name: Guests - base OS and workload-plane networking
+  hosts: k8s_cluster
+  become: true
+  gather_facts: false # the guests may still be booting; node_base waits first
+  roles:
+    - role: node_base
+    - role: node_network

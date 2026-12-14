@@ -1,0 +1,2 @@
+---
+node_network_netplan_file: /etc/netplan/60-{{ lab_name }}-workload.yaml

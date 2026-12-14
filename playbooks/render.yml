@@ -1,0 +1,43 @@
+---
+# Render the IPsec, guard and workload-plane configuration for every node into
+# build/<node>/ on the controller, without touching any machine. Generates
+# real keys and certificates from the lab CA (.pki/) so the output can be
+# loaded by tests/netns-ipsec-test.sh.
+#
+#   ansible-playbook playbooks/render.yml [-e @inventory/examples/hub-transit.yml] [-e render_dir=/abs/path]
+- name: Render node configuration into build/
+  hosts: k8s_cluster
+  connection: local
+  gather_facts: false
+  vars:
+    render_only: true
+    render_dir: "{{ playbook_dir }}/../build"
+    sysroot: "{{ render_dir }}/{{ inventory_hostname }}"
+    ipsec_pki_issued_dir: "{{ render_dir }}/.issued"
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  roles:
+    - role: node_network
+    - role: ipsec_guard
+    - role: ipsec_pki
+    - role: strongswan
+  post_tasks:
+    - name: Record the expected CHILD_SAs for the test harness
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.template', '../roles/strongswan/templates/expected-children.j2') | trim }}\n"
+        dest: "{{ sysroot }}/expected-children"
+        mode: "0644"
+
+    - name: Record node addresses for the test harness
+      ansible.builtin.copy:
+        content: |
+          NODE={{ inventory_hostname }}
+          CLUSTER_IP={{ node_cluster_ip }}
+          CLUSTER_PREFIX={{ lab_networks.cluster.cidr.split('/')[1] }}
+          WORKLOAD_CIDR={{ node_workload_cidr }}
+          WORKLOAD_GW={{ node_workload_gateway }}
+          WORKLOAD_PREFIX={{ node_workload_prefix }}
+          PROBE_IP={{ node_workload_probe_ip }}
+          IF_CLUSTER={{ if_cluster }}
+          IF_WORKLOAD={{ if_workload }}
+        dest: "{{ sysroot }}/node.env"
+        mode: "0644"

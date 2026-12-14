@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+# Workload plane: a local bridge with this node's routed /24, plus a route to
+# every peer's /24 via that peer's cluster IP. Netplan merges this file with
+# 50-cloud-init.yaml ({{ if_cluster }} keeps its address from there).
+#
+# The routes only select the egress interface. Which IPsec SA (and therefore
+# which outer peer) carries a packet is decided by the xfrm policies that
+# strongSwan installs from the traffic selectors, so hub-transit variants
+# need no routing changes. With no matching SA the packet would leave in
+# clear text: the ipsec_guard nftables table drops it instead.
+network:
+  version: 2
+  ethernets:
+    {{ if_cluster }}:
+      routes:
+{% for peer in groups['k8s_cluster'] | difference([inventory_hostname]) | sort %}
+        - to: {{ hostvars[peer].node_workload_cidr }}
+          via: {{ hostvars[peer].node_cluster_ip }}
+{% endfor %}
+  bridges:
+    {{ if_workload }}:
+      interfaces: []
+      addresses: [{{ node_workload_gateway }}/{{ node_workload_prefix }}]
+      mtu: {{ workload_mtu }}
+      ignore-carrier: true
+      link-local: []
+      parameters:
+        stp: false
+        forward-delay: 0

@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description={{ lab_name }}: nftables guard between guests and the hypervisor
+After=libvirtd.service
+Wants=libvirtd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {{ kvm_host_guard_dir }}/hostguard.nft
+ExecReload=/usr/sbin/nft -f {{ kvm_host_guard_dir }}/hostguard.nft
+ExecStop=/usr/sbin/nft delete table inet {{ kvm_host_guard_table }}
+
+[Install]
+WantedBy=multi-user.target

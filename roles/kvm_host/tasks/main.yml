@@ -1,0 +1,85 @@
+---
+- name: Assert the hypervisor platform is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] is version('24.04', '>=')
+      - ansible_facts['architecture'] == 'x86_64'
+    fail_msg: This role is written and tested for Ubuntu 24.04+ on x86_64.
+
+- name: Check that hardware virtualisation is available
+  ansible.builtin.stat:
+    path: /dev/kvm
+  register: kvm_host_dev_kvm
+
+- name: Fail early without /dev/kvm
+  ansible.builtin.assert:
+    that: kvm_host_dev_kvm.stat.exists
+    fail_msg: >-
+      /dev/kvm is missing. Enable VT-x/AMD-V (and VT-d for passthrough) in the
+      BIOS/UEFI, or enable nested virtualisation if this host is itself a VM.
+
+- name: Install KVM, libvirt and tooling
+  ansible.builtin.apt:
+    name: "{{ kvm_host_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable and start libvirtd
+  ansible.builtin.systemd_service:
+    name: libvirtd
+    state: started
+    enabled: true
+
+- name: Create image and seed directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ libvirt_base_image_dir }}", mode: "0755" }
+    - { path: "{{ vm_seed_dir }}", mode: "0700" } # holds cloud-init user-data
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Download the Ubuntu cloud image (checksum verified)
+  ansible.builtin.get_url:
+    url: "{{ ubuntu_image_url }}"
+    dest: "{{ ubuntu_image_file }}"
+    checksum: "{{ ubuntu_image_checksum }}"
+    mode: "0644"
+    timeout: 120
+
+- name: Install the hypervisor guard
+  when: host_guard_enabled | bool
+  block:
+    - name: Create guard directory
+      ansible.builtin.file:
+        path: "{{ kvm_host_guard_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Render nftables guard (guests may not open connections to the host)
+      ansible.builtin.template:
+        src: hostguard.nft.j2
+        dest: "{{ kvm_host_guard_dir }}/hostguard.nft"
+        mode: "0644"
+        validate: /usr/sbin/nft -c -f %s
+      notify: Reload host guard
+
+    - name: Install guard unit
+      ansible.builtin.template:
+        src: hostguard.service.j2
+        dest: /etc/systemd/system/{{ lab_name }}-hostguard.service
+        mode: "0644"
+      notify: Reload host guard
+
+    - name: Enable host guard
+      ansible.builtin.systemd_service:
+        name: "{{ lab_name }}-hostguard.service"
+        enabled: true
+        state: started
+        daemon_reload: true

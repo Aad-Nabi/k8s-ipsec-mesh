@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: strongswan
+  author: kvm-k8s-ipsec-mesh contributors
+  description: strongSwan (charon-systemd + swanctl) IKEv2 mesh with transport and tunnel CHILD_SAs
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

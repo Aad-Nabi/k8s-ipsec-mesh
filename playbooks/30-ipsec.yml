@@ -1,0 +1,11 @@
+---
+# Order: guard first (fail closed before any key exists), then PKI, then IKE.
+# The strongswan role ends by waiting until every CHILD_SA of the mesh is
+# installed on every node.
+- name: IPsec - guard, PKI and strongSwan mesh
+  hosts: k8s_cluster
+  become: true
+  roles:
+    - role: ipsec_guard
+    - role: ipsec_pki
+    - role: strongswan

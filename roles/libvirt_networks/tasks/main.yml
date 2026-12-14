@@ -1,0 +1,31 @@
+---
+- name: Define libvirt networks
+  community.libvirt.virt_net:
+    uri: "{{ libvirt_uri }}"
+    command: define
+    name: "{{ net.name }}"
+    xml: "{{ lookup('ansible.builtin.template', 'network.xml.j2') }}"
+  loop: "{{ lab_networks | dict2items | map(attribute='value') | list }}"
+  loop_control:
+    loop_var: net
+    label: "{{ net.name }}"
+
+- name: Start libvirt networks
+  community.libvirt.virt_net:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ net.name }}"
+    state: active
+  loop: "{{ lab_networks | dict2items | map(attribute='value') | list }}"
+  loop_control:
+    loop_var: net
+    label: "{{ net.name }}"
+
+- name: Autostart libvirt networks
+  community.libvirt.virt_net:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ net.name }}"
+    autostart: true
+  loop: "{{ lab_networks | dict2items | map(attribute='value') | list }}"
+  loop_control:
+    loop_var: net
+    label: "{{ net.name }}"

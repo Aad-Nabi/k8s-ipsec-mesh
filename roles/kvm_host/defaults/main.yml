@@ -1,0 +1,14 @@
+---
+kvm_host_packages:
+  - qemu-system-x86
+  - qemu-utils
+  - libvirt-daemon-system
+  - libvirt-clients
+  - virtinst
+  - xorriso # virt-install --cloud-init builds the cidata ISO with it
+  - python3-libvirt # community.libvirt modules
+  - python3-lxml
+  - nftables
+
+kvm_host_guard_table: "{{ lab_name }}_hostguard"
+kvm_host_guard_dir: /etc/{{ lab_name }}

@@ -1,0 +1,101 @@
+---
+# Static checks on the inventory. Touches nothing; safe to run any time.
+- name: Preflight - validate the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    nodes: "{{ groups['k8s_cluster'] }}"
+    mgmt_ips: "{{ nodes | map('extract', hostvars, 'node_mgmt_ip') | list }}"
+    cluster_ips: "{{ nodes | map('extract', hostvars, 'node_cluster_ip') | list }}"
+    workload_cidrs: "{{ nodes | map('extract', hostvars, 'node_workload_cidr') | list }}"
+    tunnel_names: "{{ ipsec_tunnels | map(attribute='name') | list }}"
+  tasks:
+    - name: Exactly one control-plane node and at least one worker
+      ansible.builtin.assert:
+        that:
+          - groups['k8s_control_plane'] | length == 1
+          - groups['k8s_workers'] | length >= 1
+        quiet: true
+
+    - name: Addresses and subnets are unique
+      ansible.builtin.assert:
+        that:
+          - mgmt_ips | unique | length == nodes | length
+          - cluster_ips | unique | length == nodes | length
+          - workload_cidrs | unique | length == nodes | length
+        fail_msg: Duplicate node_mgmt_ip / node_cluster_ip / node_workload_cidr in host_vars.
+        quiet: true
+
+    - name: Node names fit the libvirt / IKE identity conventions
+      ansible.builtin.assert:
+        that: item is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+        fail_msg: "{{ item }} is not a valid DNS label"
+        quiet: true
+      loop: "{{ nodes }}"
+
+    - name: Bridge names fit IFNAMSIZ (15 characters)
+      ansible.builtin.assert:
+        that: item.value.bridge | length <= 15
+        fail_msg: "Bridge name {{ item.value.bridge }} is longer than 15 characters"
+        quiet: true
+      loop: "{{ lab_networks | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Tunnel names are unique and reference known nodes
+      ansible.builtin.assert:
+        that:
+          - tunnel_names | unique | length == tunnel_names | length
+          - item.initiator in nodes
+          - item.responder in nodes
+          - item.initiator != item.responder
+          - item.name is match('^[a-z0-9-]+$')
+        fail_msg: "Tunnel {{ item.name }} is invalid"
+        quiet: true
+      loop: "{{ ipsec_tunnels }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Every pair of nodes has exactly one tunnel (full mesh)
+      ansible.builtin.assert:
+        that: >-
+          ipsec_tunnels
+          | selectattr('initiator', 'in', [item.0, item.1])
+          | selectattr('responder', 'in', [item.0, item.1])
+          | list | length == 1
+        fail_msg: >-
+          Nodes {{ item.0 }} and {{ item.1 }} need exactly one entry in
+          ipsec_tunnels, otherwise their node-to-node traffic has no SA and the
+          guard drops it.
+        quiet: true
+      loop: "{{ nodes | ansible.builtin.combinations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} <-> {{ item.1 }}"
+
+    - name: Hub nodes exist
+      ansible.builtin.assert:
+        that: item in nodes
+        quiet: true
+      loop: "{{ ipsec_hub_nodes }}"
+
+    - name: PPK secrets present for every tunnel when PPK is enabled
+      ansible.builtin.assert:
+        that:
+          - ipsec_ppk_secrets[item] is defined
+          - (ipsec_ppk_secrets[item] | regex_replace('^0x', '') | length) >= 64
+        fail_msg: >-
+          ipsec_ppk_secrets.{{ item }} must be a hex string of at least 256
+          bits (64 hex digits), e.g. from `openssl rand -hex 32`. Keep it in
+          Ansible Vault.
+        quiet: true
+      loop: "{{ tunnel_names }}"
+      when: ipsec_ppk_enabled | bool
+
+    - name: Optional CPU pinning matches the vCPU count
+      ansible.builtin.assert:
+        that: hostvars[item].vm_cpuset | length == hostvars[item].vm_vcpus | int
+        fail_msg: "{{ item }}: vm_cpuset must list exactly vm_vcpus host CPUs"
+        quiet: true
+      loop: "{{ nodes }}"
+      when: hostvars[item].vm_cpuset is defined

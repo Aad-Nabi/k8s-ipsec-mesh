@@ -1,0 +1,46 @@
+---
+- name: Wait for the guest to accept SSH logins
+  ansible.builtin.wait_for_connection:
+    timeout: 600
+
+- name: Wait for cloud-init to finish
+  ansible.builtin.command: cloud-init status --wait
+  register: node_base_cloud_init
+  changed_when: false
+  # rc 2 = finished with recoverable warnings; anything else is a failure.
+  failed_when: node_base_cloud_init.rc not in [0, 2]
+
+- name: Gather facts now that the guest is up
+  ansible.builtin.setup:
+
+- name: Assert stable interface names from cloud-init
+  ansible.builtin.assert:
+    that:
+      - if_mgmt in ansible_facts['interfaces']
+      - if_cluster in ansible_facts['interfaces']
+    fail_msg: >-
+      Expected interfaces {{ if_mgmt }} and {{ if_cluster }}; found
+      {{ ansible_facts['interfaces'] }}. Check the MAC addresses in the seed.
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ node_base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Make sure time is synchronised (certificate validation depends on it)
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    state: started
+    enabled: true
+
+- name: Resolve every node and the API name on the cluster network
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} {{ lab_name }} cluster network (managed by Ansible)"
+    block: |
+      {{ hostvars[groups['k8s_control_plane'][0]].node_cluster_ip }} {{ k8s_api_name }}
+      {% for node in groups['k8s_cluster'] %}
+      {{ hostvars[node].node_cluster_ip }} {{ node }}.{{ lab_domain }} {{ node }}
+      {% endfor %}

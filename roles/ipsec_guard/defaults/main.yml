@@ -1,0 +1,5 @@
+---
+ipsec_guard_table: ipsec_guard
+ipsec_guard_dir: "{{ sysroot }}/etc/ipsec-guard"
+ipsec_guard_file: "{{ ipsec_guard_dir }}/guard.nft"
+ipsec_guard_unit: "{{ sysroot }}/etc/systemd/system/ipsec-guard.service"

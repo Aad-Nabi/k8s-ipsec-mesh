@@ -1,0 +1,82 @@
+# {{ ansible_managed }}
+#
+# IKEv2 mesh for {{ inventory_hostname }} ({{ node_cluster_ip }}).
+# One IKE_SA per peer; per peer one transport-mode CHILD_SA for all
+# node-to-node traffic and tunnel-mode CHILD_SA(s) for the workload plane.
+#
+# Roles are fixed per tunnel to avoid duplicate IKE_SAs:
+#   initiator : start_action = trap|start  (bring up at load, re-trap on loss)
+#   responder : start_action = trap        (policies installed, fail closed)
+{% macro child_options(is_init) %}
+        esp_proposals = {{ ipsec_esp_proposals }}
+        rekey_time = {{ ipsec_child_rekey_time }}
+        replay_window = {{ ipsec_replay_window }}
+        start_action = {{ 'trap|start' if is_init else 'trap' }}
+        dpd_action = {{ 'restart' if is_init else 'trap' }}
+        close_action = {{ 'start' if is_init else 'trap' }}
+{% endmacro %}
+
+connections {
+{% for t in ipsec_tunnels if inventory_hostname in [t.initiator, t.responder] %}
+{%   set is_init = (t.initiator == inventory_hostname) %}
+{%   set peer = t.responder if is_init else t.initiator %}
+{%   if t.workload_children is defined %}
+{%     set wl_children = t.workload_children %}
+{%   elif workload_plane_enabled | bool %}
+{%     set wl_children = [{'name': 'wl',
+                           'initiator_ts': [hostvars[t.initiator].node_workload_cidr],
+                           'responder_ts': [hostvars[t.responder].node_workload_cidr]}] %}
+{%   else %}
+{%     set wl_children = [] %}
+{%   endif %}
+
+    # {{ t.name }}: {{ t.initiator }} (initiator) <-> {{ t.responder }} (responder); this node is the {{ 'initiator' if is_init else 'responder' }}
+    {{ t.name }} {
+        version = 2
+        local_addrs = {{ node_cluster_ip }}
+        remote_addrs = {{ hostvars[peer].node_cluster_ip }}
+        proposals = {{ ipsec_ike_proposals }}
+        rekey_time = {{ ipsec_ike_rekey_time }}
+        dpd_delay = {{ ipsec_dpd_delay }}
+        # Always-on mesh: never give up re-establishing a failed IKE_SA.
+        keyingtries = 0
+        mobike = no
+        encap = no
+        unique = replace
+        send_cert = always
+{%   if ipsec_ppk_enabled | bool %}
+        ppk_id = {{ t.name }}.ppk.{{ ipsec_id_domain }}
+        ppk_required = yes
+{%   endif %}
+
+        local {
+            auth = pubkey
+            certs = {{ inventory_hostname }}.pem
+            id = {{ ipsec_local_id }}
+        }
+        remote {
+            auth = pubkey
+            id = {{ peer }}.{{ ipsec_id_domain }}
+            # Pin the trust anchor: only certificates from the lab CA.
+            cacerts = {{ ipsec_ca_file_name }}
+        }
+
+        children {
+            {{ t.name }}-node {
+                mode = transport
+                local_ts = {{ node_cluster_ip }}/32
+                remote_ts = {{ hostvars[peer].node_cluster_ip }}/32
+{{ child_options(is_init) | indent(8, true) | regex_replace('\n$', '') }}
+            }
+{%   for c in wl_children %}
+            {{ t.name }}-{{ c.name }} {
+                mode = tunnel
+                local_ts = {{ (c.initiator_ts if is_init else c.responder_ts) | join(', ') }}
+                remote_ts = {{ (c.responder_ts if is_init else c.initiator_ts) | join(', ') }}
+{{ child_options(is_init) | indent(8, true) | regex_replace('\n$', '') }}
+            }
+{%   endfor %}
+        }
+    }
+{% endfor %}
+}

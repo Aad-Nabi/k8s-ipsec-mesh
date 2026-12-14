@@ -1,0 +1,14 @@
+{#- Space-separated CHILD_SA names on this node. With only_initiated=true:
+    just the children of tunnels this node initiates. -#}
+{%- set out = [] -%}
+{%- for t in ipsec_tunnels if inventory_hostname in [t.initiator, t.responder] -%}
+{%-   if not (only_initiated | default(false)) or t.initiator == inventory_hostname -%}
+{%-     set _ = out.append(t.name ~ '-node') -%}
+{%-     if t.workload_children is defined -%}
+{%-       for c in t.workload_children -%}{%- set _ = out.append(t.name ~ '-' ~ c.name) -%}{%- endfor -%}
+{%-     elif workload_plane_enabled | bool -%}
+{%-       set _ = out.append(t.name ~ '-wl') -%}
+{%-     endif -%}
+{%-   endif -%}
+{%- endfor -%}
+{{ out | join(' ') }}

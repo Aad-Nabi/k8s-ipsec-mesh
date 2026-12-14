@@ -1,0 +1,98 @@
+---
+- name: Install strongSwan (charon-systemd + swanctl)
+  ansible.builtin.apt:
+    name: "{{ strongswan_packages }}"
+    state: present
+  when: not (render_only | bool)
+
+- name: Ensure the ESP/XFRM kernel modules are available
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: [esp4, xfrm_user]
+  when: not (render_only | bool)
+
+- name: Configuration directories (render mode)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ sysroot }}/etc/strongswan.d"
+    - "{{ strongswan_swanctl_dir }}/conf.d"
+  when: render_only | bool
+
+- name: Render charon settings
+  ansible.builtin.template:
+    src: charon.conf.j2
+    dest: "{{ strongswan_charon_file }}"
+    mode: "0644"
+  notify: Restart strongswan
+
+- name: Render swanctl connections
+  ansible.builtin.template:
+    src: swanctl.conf.j2
+    dest: "{{ strongswan_conf_file }}"
+    mode: "0640"
+  notify: Reload strongswan connections
+
+- name: Post-quantum preshared keys (RFC 8784)
+  ansible.builtin.template:
+    src: swanctl-ppk.conf.j2
+    dest: "{{ strongswan_ppk_file }}"
+    mode: "0600"
+  when: ipsec_ppk_enabled | bool
+  no_log: true
+  notify: Reload strongswan credentials
+
+- name: Remove PPK file when PPK is disabled
+  ansible.builtin.file:
+    path: "{{ strongswan_ppk_file }}"
+    state: absent
+  when: not (ipsec_ppk_enabled | bool)
+  notify: Reload strongswan credentials
+
+- name: Enable and start strongswan
+  ansible.builtin.systemd_service:
+    name: strongswan.service
+    state: started
+    enabled: true
+  when: not (render_only | bool)
+
+- name: Apply pending configuration now
+  ansible.builtin.meta: flush_handlers
+
+# ---------------------------------------------------------------------------
+# Bring the mesh up and wait for it. All nodes reach this task together
+# (linear strategy), so every responder has its configuration loaded. An
+# initiator that raced ahead of its responder at boot got NO_PROPOSAL_CHOSEN
+# and only retries on traffic (trap); re-initiate what is missing instead.
+# ---------------------------------------------------------------------------
+- name: CHILD_SAs this node should have, and those it initiates
+  ansible.builtin.set_fact:
+    strongswan_expected_children: "{{ lookup('ansible.builtin.template', 'expected-children.j2') | trim | split(' ') | select | list }}"
+    strongswan_initiated_children: >-
+      {{ lookup('ansible.builtin.template', 'expected-children.j2', template_vars={'only_initiated': true})
+         | trim | split(' ') | select | list }}
+
+- name: Bring up the mesh and wait until every CHILD_SA is installed
+  ansible.builtin.shell: |
+    set -o pipefail
+    sas=$(swanctl --list-sas)
+    installed() { grep -Eq "^[[:space:]]+$1: #[0-9]+, reqid [0-9]+, INSTALLED" <<<"$sas"; }
+    rc=0
+    for c in {{ strongswan_expected_children | join(' ') }}; do
+      installed "$c" || { echo "missing $c"; rc=1; }
+    done
+    for c in {{ strongswan_initiated_children | join(' ') }}; do
+      installed "$c" || swanctl --initiate --child "$c" --timeout 10 >/dev/null 2>&1 || true
+    done
+    exit $rc
+  args:
+    executable: /bin/bash
+  register: strongswan_mesh
+  until: strongswan_mesh.rc == 0
+  retries: 24
+  delay: 5
+  changed_when: false
+  when: not (render_only | bool)

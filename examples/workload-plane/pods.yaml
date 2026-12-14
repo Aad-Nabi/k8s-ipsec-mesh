@@ -1,0 +1,46 @@
+# Two pods with FIXED workload-plane addresses on different workers.
+# Their traffic crosses the cluster network inside the tunnel-mode CHILD_SA
+# w1-w2-wl (10.251.2.0/24 <-> 10.251.3.0/24).
+#
+#   kubectl apply -f examples/workload-plane/pods.yaml
+#   kubectl -n workload-plane exec wl-client -- ping -c3 -I net1 10.251.3.20
+#   # on k8s-w1: sudo swanctl --list-sas | grep -A3 w1-w2-wl   (bytes increase)
+#
+# The NetworkAttachmentDefinitions wl-k8s-w1 / wl-k8s-w2 are created by
+# `make addons` (roles/k8s_addons). Addresses must lie in the node's own /24.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: wl-client
+  namespace: workload-plane
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name":"wl-k8s-w1","ips":["10.251.2.20/24"]}]'
+spec:
+  nodeName: k8s-w1
+  containers:
+    - name: net
+      image: docker.io/nicolaka/netshoot:v0.13
+      command: [sleep, infinity]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          add: [NET_RAW]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: wl-server
+  namespace: workload-plane
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name":"wl-k8s-w2","ips":["10.251.3.20/24"]}]'
+spec:
+  nodeName: k8s-w2
+  containers:
+    - name: net
+      image: docker.io/nicolaka/netshoot:v0.13
+      command: [iperf3, -s]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

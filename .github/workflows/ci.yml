@@ -1,0 +1,62 @@
+---
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tooling
+        run: |
+          pip install ansible-core ansible-lint yamllint
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          ansible-galaxy collection install -r requirements.yml
+      - name: Lint
+        run: make lint
+      - name: Preflight (mesh, hub-transit, PPK)
+        run: |
+          make preflight
+          make preflight EXTRA="-e @inventory/examples/hub-transit.yml"
+          make preflight EXTRA="-e @tests/ppk-test-vars.yml"
+
+  ipsec-netns:
+    runs-on: ubuntu-24.04
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tooling
+        run: |
+          pip install ansible-core
+          ansible-galaxy collection install -r requirements.yml
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq charon-systemd strongswan-swanctl libstrongswan-standard-plugins \
+            nftables tcpdump iputils-ping netcat-openbsd iproute2
+          # The packaged service would bind the default vici socket; the test runs its own daemons.
+          sudo systemctl disable --now strongswan || true
+          sudo modprobe esp4 && sudo modprobe xfrm_user
+      - name: Render and test mesh, hub-transit and PPK variants in network namespaces
+        env:
+          REQUIRE_ESP: "1"
+        run: |
+          make render && sudo -E tests/netns-ipsec-test.sh build
+          make render VARIANT=hub && sudo -E tests/netns-ipsec-test.sh build-hub
+          make render VARIANT=ppk && sudo -E tests/netns-ipsec-test.sh build-ppk

@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# Netplan v2. Interfaces are matched by MAC and renamed so that every role and
+# template can rely on stable names ({{ if_mgmt }}, {{ if_cluster }}).
+# The workload bridge ({{ if_workload }}) and its routes are added later by the
+# node_network role (/etc/netplan/60-{{ lab_name }}-workload.yaml).
+version: 2
+ethernets:
+  {{ if_mgmt }}:
+    match:
+      macaddress: "{{ vm.vm_mac_mgmt }}"
+    set-name: {{ if_mgmt }}
+    mtu: {{ lab_networks.mgmt.mtu }}
+    addresses: [{{ vm.node_mgmt_ip }}/{{ lab_networks.mgmt.cidr.split('/')[1] }}]
+    routes:
+      - to: default
+        via: {{ lab_networks.mgmt.gateway }}
+    nameservers:
+      addresses: [{{ lab_networks.mgmt.gateway }}]
+      search: [{{ lab_domain }}]
+  {{ if_cluster }}:
+    match:
+      macaddress: "{{ vm.vm_mac_cluster }}"
+    set-name: {{ if_cluster }}
+    mtu: {{ lab_networks.cluster.mtu }}
+    addresses: [{{ vm.node_cluster_ip }}/{{ lab_networks.cluster.cidr.split('/')[1] }}]
+    link-local: []

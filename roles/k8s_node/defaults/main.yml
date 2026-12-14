@@ -1,0 +1,11 @@
+---
+k8s_node_arch: amd64
+k8s_node_containerd_base: https://github.com/containerd/containerd/releases/download
+k8s_node_containerd_url: "{{ k8s_node_containerd_base }}/v{{ containerd_version }}/containerd-{{ containerd_version }}-linux-{{ k8s_node_arch }}.tar.gz"
+k8s_node_runc_url: "https://github.com/opencontainers/runc/releases/download/v{{ runc_version }}/runc.{{ k8s_node_arch }}"
+k8s_node_cri_socket: unix:///run/containerd/containerd.sock
+
+k8s_node_packages:
+  - "kubelet={{ kubernetes_version }}-{{ kubernetes_package_revision }}"
+  - "kubeadm={{ kubernetes_version }}-{{ kubernetes_package_revision }}"
+  - "kubectl={{ kubernetes_version }}-{{ kubernetes_package_revision }}"

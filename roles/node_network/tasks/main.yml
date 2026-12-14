@@ -1,0 +1,22 @@
+---
+- name: Create netplan directory (render mode)
+  ansible.builtin.file:
+    path: "{{ sysroot }}/etc/netplan"
+    state: directory
+    mode: "0755"
+  when: render_only | bool
+
+- name: Render the workload-plane netplan file
+  ansible.builtin.template:
+    src: workload-netplan.yaml.j2
+    dest: "{{ sysroot }}{{ node_network_netplan_file }}"
+    mode: "0600" # netplan refuses world-readable files
+  when: workload_plane_enabled | bool
+  notify: Apply netplan
+
+- name: Remove the workload-plane netplan file when disabled
+  ansible.builtin.file:
+    path: "{{ sysroot }}{{ node_network_netplan_file }}"
+    state: absent
+  when: not (workload_plane_enabled | bool)
+  notify: Apply netplan

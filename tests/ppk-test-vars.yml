@@ -1,0 +1,9 @@
+---
+# TEST-ONLY post-quantum preshared keys for `make test-ipsec VARIANT=ppk`.
+# These values are public. Never use them for a real deployment: generate
+# your own with `openssl rand -hex 32` and keep them in Ansible Vault.
+ipsec_ppk_enabled: true
+ipsec_ppk_secrets:
+  cp1-w1: "0x5e1f0c8d2b7a4e3f9a6c1d8e0b2f4a7c9d3e5f1a2b4c6d8e0f1a3b5c7d9e1f20"
+  cp1-w2: "0x7a2c4e6f8b0d1f3a5c7e9b1d3f5a7c9e0b2d4f6a8c0e2f4b6d8a0c2e4f6b8d01"
+  w1-w2: "0x9c4e6a8b0d2f4c6e8a0b2d4f6c8e0a2b4d6f8c0e2a4b6d8f0c2e4a6b8d0f2c43"

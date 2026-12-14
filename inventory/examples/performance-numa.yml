@@ -1,0 +1,30 @@
+---
+# Example performance profile for a 2-socket host (40 cores / 80 threads,
+# sibling of CPU n is n+40, even CPUs on NUMA node 0, odd on node 1).
+# Copy the relevant keys into inventory/host_vars/<node>.yml - do not pass
+# this file with -e, because extra vars apply to every host.
+#
+# Host reserves 0-3,40-43 for itself (see docs/performance.md for the kernel
+# command line that isolates the worker CPUs and reserves 1 GiB pages).
+
+k8s-cp1:
+  vm_vcpus: 16
+  vm_memory_mib: 24576
+  vm_numa_node: 1
+  vm_cpuset: [5, 45, 7, 47, 9, 49, 11, 51, 13, 53, 15, 55, 17, 57, 19, 59]
+  vm_emulator_cpuset: "0-3,40-43"
+
+k8s-w1:
+  vm_vcpus: 16
+  vm_memory_mib: 32768
+  vm_numa_node: 0
+  vm_cpuset: [4, 44, 6, 46, 8, 48, 10, 50, 12, 52, 14, 54, 16, 56, 18, 58]
+  vm_emulator_cpuset: "0-3,40-43"
+  vm_hugepages_1g: true
+
+k8s-w2:
+  vm_vcpus: 16
+  vm_memory_mib: 24576
+  vm_numa_node: 1
+  vm_cpuset: [21, 61, 23, 63, 25, 65, 27, 67, 29, 69, 31, 71, 33, 73, 35, 75]
+  vm_emulator_cpuset: "0-3,40-43"

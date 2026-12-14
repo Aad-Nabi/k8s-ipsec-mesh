@@ -1,0 +1,45 @@
+# {{ ansible_managed }}
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  # The API server advertises the cluster network address, so every kubelet,
+  # Calico and kube-proxy connection to it rides the transport-mode SAs.
+  advertiseAddress: {{ node_cluster_ip }}
+  bindPort: {{ k8s_api_port }}
+nodeRegistration:
+  name: {{ inventory_hostname }}
+  criSocket: {{ k8s_node_cri_socket | default('unix:///run/containerd/containerd.sock') }}
+  kubeletExtraArgs:
+    - name: node-ip
+      value: {{ node_cluster_ip }}
+{% if k8s_control_plane_schedulable | bool %}
+  taints: []
+{% endif %}
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+clusterName: {{ k8s_cluster_name }}
+kubernetesVersion: v{{ kubernetes_version }}
+controlPlaneEndpoint: {{ k8s_api_name }}:{{ k8s_api_port }}
+networking:
+  podSubnet: {{ k8s_pod_cidr }}
+  serviceSubnet: {{ k8s_service_cidr }}
+  dnsDomain: {{ k8s_dns_domain }}
+apiServer:
+  certSANs:
+    - {{ k8s_api_name }}
+    - {{ node_cluster_ip }}
+    # Lets the hypervisor reach the API over the mgmt network (see
+    # docs/runbook.md "kubectl from the hypervisor").
+    - {{ node_mgmt_ip }}
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+---
+apiVersion: kubeproxy.config.k8s.io/v1alpha1
+kind: KubeProxyConfiguration
+nodePortAddresses:
+{% for cidr in k8s_nodeport_addresses %}
+  - {{ cidr }}
+{% endfor %}

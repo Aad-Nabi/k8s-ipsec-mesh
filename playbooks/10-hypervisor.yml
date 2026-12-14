@@ -1,0 +1,8 @@
+---
+- name: Hypervisor - KVM, libvirt networks and the three guests
+  hosts: hypervisor
+  become: true
+  roles:
+    - role: kvm_host
+    - role: libvirt_networks
+    - role: libvirt_vm

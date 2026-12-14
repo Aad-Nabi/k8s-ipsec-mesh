@@ -1,0 +1,96 @@
+---
+# Proves the build: every SA installed, no clear text on the cluster network,
+# Kubernetes healthy, pod and workload-plane traffic flowing across nodes.
+- name: Verify - IPsec on every node
+  hosts: k8s_cluster
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install the verification script
+      ansible.builtin.copy:
+        src: ../scripts/verify-ipsec.sh
+        dest: /usr/local/sbin/{{ lab_name }}-verify-ipsec
+        mode: "0755"
+
+    - name: Expected CHILD_SAs on this node
+      ansible.builtin.set_fact:
+        ipsec_expected_children: "{{ lookup('ansible.builtin.template', '../roles/strongswan/templates/expected-children.j2') | trim | split(' ') }}"
+
+    - name: Check SAs, guard and clear-text egress (15 s capture)
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/sbin/' ~ lab_name ~ '-verify-ipsec', '-i', if_cluster] + ipsec_expected_children }}"
+      register: verify_ipsec
+      changed_when: false
+      failed_when: false
+
+    - name: IPsec report
+      ansible.builtin.debug:
+        msg: "{{ verify_ipsec.stdout_lines }}"
+
+    - name: IPsec checks passed
+      ansible.builtin.assert:
+        that: verify_ipsec.rc == 0
+        fail_msg: "IPsec verification failed on {{ inventory_hostname }}: {{ verify_ipsec.stdout_lines | select('match', '^FAIL') | list }}"
+        quiet: true
+
+- name: Verify - Kubernetes and traffic across nodes
+  hosts: k8s_control_plane
+  become: true
+  gather_facts: false
+  vars:
+    kubectl: kubectl --kubeconfig /etc/kubernetes/admin.conf
+    verify_namespace: "{{ lab_name }}-verify"
+    verify_keep_pods: false
+  tasks:
+    - name: All nodes Ready
+      ansible.builtin.command: "{{ kubectl }} wait --for=condition=Ready --timeout=120s nodes --all"
+      changed_when: false
+
+    - name: Calico healthy
+      ansible.builtin.command: "{{ kubectl }} wait --for=condition=Available --timeout=120s tigerastatus/calico"
+      changed_when: false
+
+    - name: Render test pods
+      ansible.builtin.template:
+        src: templates/verify-pods.yaml.j2
+        dest: /etc/kubernetes/addons/verify-pods.yaml
+        mode: "0644"
+
+    - name: Start one test pod per node
+      ansible.builtin.command: "{{ kubectl }} apply -f /etc/kubernetes/addons/verify-pods.yaml"
+      changed_when: true
+
+    - name: Wait for the test pods
+      ansible.builtin.command: "{{ kubectl }} -n {{ verify_namespace }} wait --for=condition=Ready --timeout=300s pod --all"
+      changed_when: false
+
+    - name: Pod IPs (Calico)
+      ansible.builtin.command: >-
+        {{ kubectl }} -n {{ verify_namespace }} get pods
+        -o jsonpath='{range .items[*]}{.metadata.name}={.status.podIP}{"\n"}{end}'
+      register: verify_pod_ips
+      changed_when: false
+
+    - name: Pod-to-pod across nodes over Calico VXLAN (inside the transport SAs)
+      ansible.builtin.command: >-
+        {{ kubectl }} -n {{ verify_namespace }} exec probe-{{ item.0 }} --
+        ping -c 3 -W 2 {{ (verify_pod_ips.stdout_lines | select('match', '^probe-' ~ item.1 ~ '=') | first).split('=')[1] }}
+      loop: "{{ groups['k8s_cluster'] | ansible.builtin.permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} -> {{ item.1 }}"
+      changed_when: false
+
+    - name: Workload plane across nodes (inside the tunnel-mode SAs)
+      ansible.builtin.command: >-
+        {{ kubectl }} -n {{ verify_namespace }} exec probe-{{ item.0 }} --
+        ping -c 3 -W 2 -I net1 {{ hostvars[item.1].node_workload_probe_ip }}
+      loop: "{{ groups['k8s_cluster'] | ansible.builtin.permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} -> {{ item.1 }} ({{ hostvars[item.1].node_workload_probe_ip }})"
+      when: workload_plane_enabled | bool
+      changed_when: false
+
+    - name: Remove test pods
+      ansible.builtin.command: "{{ kubectl }} delete namespace {{ verify_namespace }} --wait=false"
+      when: not (verify_keep_pods | bool)
+      changed_when: true

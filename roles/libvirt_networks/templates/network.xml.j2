@@ -1,0 +1,25 @@
+<!-- {{ ansible_managed }} -->
+<network>
+  <name>{{ net.name }}</name>
+{% if net.mode == 'nat' %}
+  <forward mode='nat'>
+    <nat>
+      <port start='1024' end='65535'/>
+    </nat>
+  </forward>
+{% endif %}
+  <bridge name='{{ net.bridge }}' stp='off' delay='0'/>
+  <mtu size='{{ net.mtu }}'/>
+{% if net.mode == 'nat' %}
+  <domain name='{{ lab_domain }}' localOnly='yes'/>
+  <dns>
+{%   for node in groups['k8s_cluster'] %}
+    <host ip='{{ hostvars[node].node_mgmt_ip }}'>
+      <hostname>{{ node }}</hostname>
+    </host>
+{%   endfor %}
+  </dns>
+  <ip address='{{ net.gateway }}' prefix='{{ net.cidr.split('/')[1] }}'/>
+{% endif %}
+{# isolated networks get no <ip>: the hypervisor has no address on them #}
+</network>

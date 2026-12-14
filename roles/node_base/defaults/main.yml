@@ -1,0 +1,13 @@
+---
+node_base_packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - jq
+  - nftables
+  - tcpdump
+  - conntrack
+  - socat
+  - ethtool
+  - python3-cryptography # community.crypto modules (node keys/CSRs are made on the node)
+  - python3-debian # ansible.builtin.deb822_repository

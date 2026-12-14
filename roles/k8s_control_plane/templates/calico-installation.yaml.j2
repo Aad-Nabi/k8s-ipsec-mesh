@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  calicoNetwork:
+    bgp: Disabled
+    # Pod MTU accounts for VXLAN *and* the ESP transport overhead.
+    mtu: {{ calico_mtu }}
+    containerIPForwarding: {{ calico_container_ip_forwarding }}
+    nodeAddressAutodetectionV4:
+      # Never autodetect onto mgmt0 or wl0: the VXLAN underlay must be the
+      # IPsec-protected cluster network.
+      interface: {{ if_cluster }}
+    ipPools:
+      - name: default-ipv4-ippool
+        cidr: {{ k8s_pod_cidr }}
+        blockSize: {{ calico_block_size }}
+        encapsulation: {{ calico_encapsulation }}
+        natOutgoing: Enabled
+        nodeSelector: all()
+---
+apiVersion: operator.tigera.io/v1
+kind: APIServer
+metadata:
+  name: default
+spec: {}

@@ -1,0 +1,65 @@
+---
+# ---------------------------------------------------------------------------
+# Lab-wide settings. Per-node values (addresses, sizing, pinning) live in
+# inventory/host_vars/<node>.yml. Everything else is derived from these two.
+# ---------------------------------------------------------------------------
+lab_name: k8slab
+lab_domain: lab.internal
+
+# --- Hypervisor storage ----------------------------------------------------
+libvirt_image_dir: /var/lib/libvirt/images
+libvirt_base_image_dir: /var/lib/libvirt/images/base
+vm_seed_dir: /var/lib/libvirt/{{ lab_name }}-seed
+
+# Ubuntu 24.04 LTS cloud image. For reproducible rebuilds, replace "release"
+# with a dated serial directory (e.g. release-20261201) once you have one.
+ubuntu_image_url: https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img
+ubuntu_image_checksum: sha256:https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS
+ubuntu_image_file: "{{ libvirt_base_image_dir }}/{{ ubuntu_image_url | basename }}"
+vm_osinfo: ubuntu24.04
+
+# --- Guest access ----------------------------------------------------------
+vm_admin_user: ops
+vm_admin_ssh_pubkey_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/id_ed25519.pub"
+
+# --- Networks ---------------------------------------------------------------
+# mgmt    : libvirt NAT network. SSH/Ansible, package downloads, default route.
+# cluster : isolated L2, no address on the hypervisor. Kubernetes node IPs.
+#           Every packet between nodes on this network is IKE or ESP.
+lab_networks:
+  mgmt:
+    name: "{{ lab_name }}-mgmt"
+    bridge: virbr-k8smgmt # <= 15 characters (Linux IFNAMSIZ)
+    mode: nat
+    cidr: 192.168.150.0/24
+    gateway: 192.168.150.1
+    mtu: 1500
+  cluster:
+    name: "{{ lab_name }}-cluster"
+    bridge: virbr-k8sclu
+    mode: isolated
+    cidr: 10.250.10.0/24
+    mtu: 1500 # 9000 is better for throughput if every hop supports it
+
+# Interface names inside the guests (pinned by MAC address in cloud-init).
+if_mgmt: mgmt0
+if_cluster: cluster0
+if_workload: wl0
+
+# --- Workload plane ----------------------------------------------------------
+# A per-node Linux bridge (wl0) with its own routed /24. Pods attach to it via
+# Multus with fixed addresses; node-to-node traffic between these subnets is
+# carried in tunnel-mode CHILD_SAs. Set to false for the node mesh only.
+workload_plane_enabled: true
+workload_supernet: 10.251.0.0/16
+workload_mtu: 1400
+
+# --- Hypervisor hardening ----------------------------------------------------
+# nftables table that stops guests from opening connections to the
+# hypervisor (DNS to the libvirt dnsmasq is allowed).
+host_guard_enabled: true
+
+# Render-only mode (playbooks/render.yml) writes configs under build/ instead
+# of touching machines. Never set this in the inventory.
+render_only: false
+sysroot: ""

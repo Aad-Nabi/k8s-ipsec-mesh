@@ -1,0 +1,67 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+#
+# Fail-closed guard for the cluster network ({{ if_cluster }}) on {{ inventory_hostname }}.
+#
+# strongSwan's trap policies already keep clear text off the wire while an SA
+# is missing. This table is the second, independent layer: it keeps working
+# when charon is stopped, crashed, misconfigured, or a selector does not match
+# (e.g. a NATed pod flow). Only IKE, ESP and payloads that arrived inside ESP
+# are accepted; only IKE, ESP and packets that are about to be encrypted may
+# leave. Everything else on {{ if_cluster }} is counted and dropped.
+#
+# Loaded by ipsec-guard.service *before* the network and strongswan start.
+# The table is replaced atomically; it never touches Calico's or kube-proxy's
+# tables (no `flush ruleset`).
+{% set peers = groups['k8s_cluster'] | difference([inventory_hostname]) | sort | map('extract', hostvars, 'node_cluster_ip') | list %}
+
+table inet {{ ipsec_guard_table }}
+delete table inet {{ ipsec_guard_table }}
+
+table inet {{ ipsec_guard_table }} {
+    set ipsec_peers {
+        type ipv4_addr
+        elements = { {{ peers | join(', ') }} }
+    }
+
+    set workload_nets {
+        type ipv4_addr
+        flags interval
+        elements = { {{ workload_supernet }} }
+    }
+
+    # --- inbound ----------------------------------------------------------
+    chain input {
+        type filter hook input priority filter - 5; policy accept;
+        iifname != "{{ if_cluster }}" return
+        meta ipsec exists accept comment "payload decrypted from ESP"
+        ip saddr @ipsec_peers udp dport { 500, 4500 } accept comment "IKEv2"
+        ip saddr @ipsec_peers meta l4proto esp accept comment "ESP"
+        counter drop comment "clear text received on the cluster network"
+    }
+
+    # --- forwarded (workload plane, hub transit) ----------------------------
+    chain forward {
+        type filter hook forward priority filter - 5; policy accept;
+        iifname "{{ if_cluster }}" ip saddr @workload_nets meta ipsec missing counter drop comment "workload traffic must arrive in ESP"
+        oifname "{{ if_cluster }}" ip daddr @workload_nets rt ipsec missing counter drop comment "workload traffic must leave in ESP"
+{% if inventory_hostname in ipsec_hub_nodes %}
+        iifname "{{ if_cluster }}" oifname "{{ if_cluster }}" meta ipsec exists rt ipsec exists accept comment "hub transit: SA to SA only"
+{% endif %}
+        iifname "{{ if_cluster }}" oifname "{{ if_cluster }}" counter drop comment "no clear-text transit"
+    }
+
+    # --- outbound, after NAT ------------------------------------------------
+    # postrouting sees both locally generated and forwarded packets, after
+    # SNAT (Calico natOutgoing) and after the kernel's post-NAT xfrm lookup.
+    # A packet bound for an SA has an xfrm dst here (rt ipsec exists); the
+    # resulting ESP packet passes again as l4proto esp.
+    chain postrouting {
+        type filter hook postrouting priority srcnat + 10; policy accept;
+        oifname != "{{ if_cluster }}" return
+        meta l4proto esp accept comment "ESP"
+        rt ipsec exists accept comment "will be encrypted"
+        ip daddr @ipsec_peers udp dport { 500, 4500 } accept comment "IKEv2"
+        counter drop comment "clear text would leave on the cluster network"
+    }
+}

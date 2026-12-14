@@ -1,0 +1,54 @@
+---
+# Removes the three guests, their disks and seeds, and the two libvirt
+# networks. The base image and the lab CA (.pki/) are kept.
+#
+#   ansible-playbook playbooks/destroy.yml -e confirm_destroy=yes
+- name: Destroy the lab
+  hosts: hypervisor
+  become: true
+  gather_facts: false
+  vars:
+    confirm_destroy: "no"
+  tasks:
+    - name: Refuse without explicit confirmation
+      ansible.builtin.assert:
+        that: confirm_destroy == 'yes'
+        fail_msg: "This deletes all three VMs and their disks. Re-run with -e confirm_destroy=yes"
+        quiet: true
+
+    - name: Stop and undefine guests (including NVRAM, keeping no snapshots)
+      ansible.builtin.shell: |
+        set -o pipefail
+        if virsh dominfo {{ item }} >/dev/null 2>&1; then
+          virsh destroy {{ item }} 2>/dev/null || true
+          virsh undefine {{ item }} --nvram --snapshots-metadata
+          echo removed
+        fi
+      args:
+        executable: /bin/bash
+      loop: "{{ groups['k8s_cluster'] }}"
+      register: destroy_vm
+      changed_when: "'removed' in destroy_vm.stdout"
+
+    - name: Delete disks and cloud-init seeds
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ groups['k8s_cluster'] | map('regex_replace', '^(.*)$', libvirt_image_dir ~ '/\1.qcow2') | list
+           + groups['k8s_cluster'] | map('regex_replace', '^(.*)$', vm_seed_dir ~ '/\1') | list }}
+
+    - name: Remove libvirt networks
+      community.libvirt.virt_net:
+        name: "{{ item.value.name }}"
+        state: absent
+      loop: "{{ lab_networks | dict2items }}"
+      loop_control:
+        label: "{{ item.value.name }}"
+
+    - name: Forget the guests' SSH host keys on the controller
+      ansible.builtin.known_hosts:
+        name: "{{ hostvars[item].node_mgmt_ip }}"
+        state: absent
+      loop: "{{ groups['k8s_cluster'] }}"
+      become: false

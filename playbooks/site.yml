@@ -1,0 +1,17 @@
+---
+# Full build, in order. Every stage is idempotent and can be re-run alone:
+#   make preflight | hypervisor | nodes | ipsec | kubernetes | addons | verify
+- name: Preflight
+  ansible.builtin.import_playbook: 00-preflight.yml
+- name: Hypervisor and guests
+  ansible.builtin.import_playbook: 10-hypervisor.yml
+- name: Guest base OS
+  ansible.builtin.import_playbook: 20-node-base.yml
+- name: IPsec mesh
+  ansible.builtin.import_playbook: 30-ipsec.yml
+- name: Kubernetes
+  ansible.builtin.import_playbook: 40-kubernetes.yml
+- name: Add-ons
+  ansible.builtin.import_playbook: 50-addons.yml
+- name: Verification
+  ansible.builtin.import_playbook: 90-verify.yml

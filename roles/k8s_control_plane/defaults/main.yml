@@ -1,0 +1,5 @@
+---
+k8s_cp_kubeadm_config: /etc/kubernetes/kubeadm-init.yaml
+k8s_cp_addons_dir: /etc/kubernetes/addons
+k8s_cp_kubectl: kubectl --kubeconfig /etc/kubernetes/admin.conf
+k8s_cp_calico_base_url: "https://raw.githubusercontent.com/projectcalico/calico/v{{ calico_version }}/manifests"

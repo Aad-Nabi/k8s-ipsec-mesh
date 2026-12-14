@@ -1,0 +1,10 @@
+---
+strongswan_packages:
+  - charon-systemd # IKE daemon managed by systemd (strongswan.service)
+  - strongswan-swanctl # vici/swanctl configuration backend
+  - libstrongswan-standard-plugins # openssl (ECP), gcm, ...
+
+strongswan_swanctl_dir: "{{ sysroot }}/etc/swanctl"
+strongswan_conf_file: "{{ strongswan_swanctl_dir }}/conf.d/{{ lab_name }}.conf"
+strongswan_ppk_file: "{{ strongswan_swanctl_dir }}/conf.d/{{ lab_name }}-ppk.conf"
+strongswan_charon_file: "{{ sysroot }}/etc/strongswan.d/zz-{{ lab_name }}.conf"

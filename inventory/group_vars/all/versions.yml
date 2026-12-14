@@ -1,0 +1,15 @@
+---
+# Pinned component versions. Bump deliberately, one line per PR, and re-run
+# `make lint test-ipsec` plus a full rebuild before merging.
+kubernetes_version: "1.37.4"
+kubernetes_package_revision: "1.1" # pkgs.k8s.io package suffix, e.g. 1.37.4-1.1
+kubernetes_minor: "{{ kubernetes_version.split('.')[0:2] | join('.') }}"
+
+containerd_version: "2.3.8"
+runc_version: "1.6.0"
+
+calico_version: "3.33.1"
+multus_version: "4.3.2"
+
+# Image used by the verification pods (examples/ and playbooks/90-verify.yml).
+netshoot_image: docker.io/nicolaka/netshoot:v0.13

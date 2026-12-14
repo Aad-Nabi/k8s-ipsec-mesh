@@ -1,0 +1,32 @@
+---
+# Re-issue every node certificate now (same node keys) and reload strongSwan
+# credentials. Existing SAs keep running; the new certificates are used at the
+# next IKE_SA establishment. Add `-e ipsec_rotate_reauth=true` to re-establish
+# the IKE_SAs immediately (each one blips for well under a second; the trap
+# policies hold packets back rather than leaking them).
+- name: Rotate IPsec certificates
+  hosts: k8s_cluster
+  become: true
+  serial: 1
+  vars:
+    ipsec_force_cert_renewal: true
+    ipsec_rotate_reauth: false
+  roles:
+    - role: ipsec_pki
+    - role: strongswan
+  post_tasks:
+    - name: Re-establish the IKE_SAs this node initiates, with the new certificates
+      ansible.builtin.shell: |
+        set -o pipefail
+        {% for t in ipsec_tunnels if t.initiator == inventory_hostname %}
+        swanctl --terminate --ike {{ t.name }} --timeout 10 || true
+        {% endfor %}
+        for c in {{ strongswan_initiated_children | join(' ') }}; do
+          swanctl --initiate --child "$c" --timeout 15
+        done
+      args:
+        executable: /bin/bash
+      when:
+        - ipsec_rotate_reauth | bool
+        - strongswan_initiated_children | length > 0
+      changed_when: true

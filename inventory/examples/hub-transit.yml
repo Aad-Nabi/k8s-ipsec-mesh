@@ -1,0 +1,47 @@
+---
+# Hub-transit variant (use with: -e @inventory/examples/hub-transit.yml)
+#
+# Same three IKE_SAs as the default mesh, but workload traffic is split by
+# destination prefix on k8s-w2:
+#   10.251.3.0/25    "control" services  -> reached from k8s-w1 THROUGH the hub
+#                                           (k8s-cp1 decrypts and re-encrypts)
+#   10.251.3.128/25  "user plane"        -> reached from k8s-w1 DIRECTLY (w1-w2)
+#
+# This mirrors a security-gateway (SEG) design in which control signalling is
+# inspected/anchored at a central point while bulk user-plane traffic takes
+# the shortest path. Selectors never overlap, so every packet has exactly one
+# SA. Trade-off: a reboot or kubeadm upgrade of the hub interrupts the
+# transit prefixes. See docs/ipsec-design.md section 7.
+ipsec_hub_nodes:
+  - k8s-cp1
+
+ipsec_tunnels:
+  - name: cp1-w1
+    initiator: k8s-w1
+    responder: k8s-cp1
+    workload_children:
+      - name: wl # w1 <-> hub's own workload subnet
+        initiator_ts: [10.251.2.0/24]
+        responder_ts: [10.251.1.0/24]
+      - name: transit # w1 <-> w2 "control" half, via the hub
+        initiator_ts: [10.251.2.0/24]
+        responder_ts: [10.251.3.0/25]
+
+  - name: cp1-w2
+    initiator: k8s-w2
+    responder: k8s-cp1
+    workload_children:
+      - name: wl
+        initiator_ts: [10.251.3.0/24]
+        responder_ts: [10.251.1.0/24]
+      - name: transit
+        initiator_ts: [10.251.3.0/25]
+        responder_ts: [10.251.2.0/24]
+
+  - name: w1-w2
+    initiator: k8s-w1
+    responder: k8s-w2
+    workload_children:
+      - name: wl # w1 <-> w2 "user plane" half, direct
+        initiator_ts: [10.251.2.0/24]
+        responder_ts: [10.251.3.128/25]

@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# RFC 8784 post-quantum preshared keys, one per tunnel. Mode 0600.
+secrets {
+{% for t in ipsec_tunnels if inventory_hostname in [t.initiator, t.responder] %}
+    ppk-{{ t.name }} {
+        secret = {{ ipsec_ppk_secrets[t.name] }}
+        id = {{ t.name }}.ppk.{{ ipsec_id_domain }}
+    }
+{% endfor %}
+}

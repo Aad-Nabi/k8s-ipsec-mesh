@@ -1,0 +1,61 @@
+---
+# ---------------------------------------------------------------------------
+# IPsec (strongSwan 5.9, IKEv2, swanctl/vici)
+# ---------------------------------------------------------------------------
+# Private CA kept on the Ansible controller. Node private keys are generated
+# on each node and never leave it; only CSRs and certificates move.
+ipsec_pki_dir: "{{ playbook_dir }}/../.pki"
+ipsec_ca_common_name: "{{ lab_name }} IPsec Root CA"
+ipsec_ca_file_name: "{{ lab_name }}-ipsec-ca.pem"
+ipsec_ca_validity: "+1825d"
+ipsec_cert_validity: "+365d"
+ipsec_cert_renew_before: "+30d"
+ipsec_force_cert_renewal: false
+# IKE identities are DNS names in the certificate SAN: <node>.<domain>
+ipsec_id_domain: "ipsec.{{ lab_domain }}"
+
+# CNSA-aligned suite: AES-256-GCM, SHA-384 PRF, P-384 for IKE and PFS.
+ipsec_ike_proposals: aes256gcm16-prfsha384-ecp384
+ipsec_esp_proposals: aes256gcm16-ecp384
+ipsec_ike_rekey_time: 4h
+ipsec_child_rekey_time: 1h
+ipsec_dpd_delay: 10s
+# Larger than the default 32: multi-queue NICs and VXLAN reorder packets, and
+# a small window turns reordering into anti-replay drops.
+ipsec_replay_window: 1024
+
+# Optional RFC 8784 post-quantum preshared keys (PPK) mixed into IKEv2.
+# Secrets come from Ansible Vault: ipsec_ppk_secrets: {<tunnel name>: "0x<64+ hex>"}
+ipsec_ppk_enabled: false
+ipsec_ppk_secrets: {}
+
+# ---------------------------------------------------------------------------
+# Tunnels: one IKE_SA per node pair = full mesh for three nodes.
+# Each tunnel automatically gets:
+#   <name>-node : transport mode, cluster IP <-> cluster IP, all protocols.
+#                 Protects the API server, kubelet, etcd clients and Calico
+#                 VXLAN (i.e. all pod-to-pod traffic between nodes).
+#   <name>-wl   : tunnel mode, workload /24 <-> workload /24 (if the workload
+#                 plane is enabled).
+# The initiator brings the SA up at boot (start_action trap|start); the
+# responder only installs trap policies. Deterministic roles avoid duplicate
+# IKE_SAs from simultaneous initiation.
+#
+# Advanced: give a tunnel `workload_children:` to replace the default -wl child
+# (e.g. hub transit through the control plane); see
+# inventory/examples/hub-transit.yml and docs/ipsec-design.md section 7.
+# ---------------------------------------------------------------------------
+ipsec_tunnels:
+  - name: cp1-w1
+    initiator: k8s-w1
+    responder: k8s-cp1
+  - name: cp1-w2
+    initiator: k8s-w2
+    responder: k8s-cp1
+  - name: w1-w2
+    initiator: k8s-w1
+    responder: k8s-w2
+
+# Nodes allowed to forward decrypted traffic from one SA into another
+# (hub transit). Empty for a plain mesh.
+ipsec_hub_nodes: []

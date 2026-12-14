@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: k8s_node
+  author: kvm-k8s-ipsec-mesh contributors
+  description: containerd and runc from upstream, kubeadm/kubelet/kubectl from pkgs.k8s.io
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

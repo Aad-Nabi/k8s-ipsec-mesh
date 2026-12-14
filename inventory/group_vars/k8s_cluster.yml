@@ -1,0 +1,19 @@
+---
+# Derived per-node values. Do not edit; change host_vars/<node>.yml instead.
+
+# Deterministic MAC addresses: 52:54:00:<net>:00:<last octet of the IP>.
+vm_mac_mgmt: "{{ '52:54:00:01:00:%02x' | format(node_mgmt_ip.split('.')[3] | int) }}"
+vm_mac_cluster: "{{ '52:54:00:02:00:%02x' | format(node_cluster_ip.split('.')[3] | int) }}"
+
+# First usable address of the node's workload /24 (assigned to wl0).
+node_workload_gateway: >-
+  {{ (node_workload_cidr.split('/')[0].split('.')[0:3]
+      + [((node_workload_cidr.split('/')[0].split('.')[3] | int) + 1) | string]) | join('.') }}
+node_workload_prefix: "{{ node_workload_cidr.split('/')[1] }}"
+
+# IKE identity (DNS SAN in the node certificate).
+ipsec_local_id: "{{ inventory_hostname }}.{{ ipsec_id_domain }}"
+
+# Address used by the verification pod on this node's workload plane.
+node_workload_probe_ip: >-
+  {{ (node_workload_cidr.split('/')[0].split('.')[0:3] + ['250']) | join('.') }}

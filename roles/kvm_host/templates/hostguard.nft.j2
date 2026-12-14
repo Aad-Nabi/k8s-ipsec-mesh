@@ -1,0 +1,26 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# Guests may resolve DNS through libvirt's dnsmasq on the mgmt bridge and
+# answer connections the hypervisor opened (Ansible over SSH). Anything a guest
+# initiates towards the hypervisor itself is dropped. Forwarded/NATed egress
+# is untouched (this table only hooks input).
+
+table inet {{ kvm_host_guard_table }}
+delete table inet {{ kvm_host_guard_table }}
+
+table inet {{ kvm_host_guard_table }} {
+    chain input {
+        type filter hook input priority filter - 5; policy accept;
+        iifname "{{ lab_networks.mgmt.bridge }}" jump from_guests
+        iifname "{{ lab_networks.cluster.bridge }}" counter drop comment "host has no business on the cluster network"
+    }
+
+    chain from_guests {
+        ct state established,related accept
+        ct state invalid drop
+        udp dport 53 accept comment "DNS (libvirt dnsmasq)"
+        tcp dport 53 accept comment "DNS (libvirt dnsmasq)"
+        icmp type { echo-request, destination-unreachable, time-exceeded } accept
+        counter drop comment "guest-initiated connection to the hypervisor"
+    }
+}

@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: libvirt_networks
+  author: kvm-k8s-ipsec-mesh contributors
+  description: NAT mgmt network and isolated cluster network for the lab
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

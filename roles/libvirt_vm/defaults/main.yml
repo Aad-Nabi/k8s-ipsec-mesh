@@ -1,0 +1,4 @@
+---
+libvirt_uri: qemu:///system
+# Seconds to wait for SSH on a freshly created guest.
+libvirt_vm_ssh_timeout: 600

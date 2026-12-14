@@ -1,0 +1,33 @@
+# {{ ansible_managed }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ verify_namespace }}
+{% for node in groups['k8s_cluster'] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-{{ node }}
+  namespace: {{ verify_namespace }}
+{% if workload_plane_enabled | bool %}
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name":"wl-{{ node }}","namespace":"{{ k8s_addons_workload_namespace | default('workload-plane') }}","ips":["{{ hostvars[node].node_workload_probe_ip }}/{{ hostvars[node].node_workload_prefix }}"]}]'
+{% endif %}
+spec:
+  nodeName: {{ node }}
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: probe
+      image: {{ netshoot_image }}
+      command: [sleep, infinity]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          add: [NET_RAW]
+{% endfor %}

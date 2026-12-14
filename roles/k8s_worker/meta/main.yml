@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: k8s_worker
+  author: kvm-k8s-ipsec-mesh contributors
+  description: kubeadm join with a short-lived bootstrap token
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

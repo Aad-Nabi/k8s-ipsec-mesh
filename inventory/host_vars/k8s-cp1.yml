@@ -1,0 +1,19 @@
+---
+# VM1 - Kubernetes control plane (etcd, API server, scheduler, controller-manager)
+ansible_host: 192.168.150.11
+node_mgmt_ip: 192.168.150.11
+node_cluster_ip: 10.250.10.11
+node_workload_cidr: 10.251.1.0/24
+
+vm_vcpus: 4
+vm_memory_mib: 8192
+vm_disk_gb: 60
+
+# Optional performance profile, see docs/performance.md:
+# vm_cpuset: [5, 45, 7, 47]     # one host CPU per vCPU (whole cores: thread + sibling)
+# vm_numa_node: 1               # strict memory placement on this host NUMA node
+# vm_emulator_cpuset: "0-3,40-43"
+# vm_hugepages_1g: false
+
+node_labels:
+  node.k8slab.io/plane: control

@@ -1,0 +1,34 @@
+---
+k8s_cluster_name: "{{ lab_name }}"
+# Stable name for the API endpoint. It resolves to the control-plane node's
+# cluster IP through /etc/hosts today and can move to a VIP/LB later (HA)
+# without re-issuing certificates.
+k8s_api_name: "k8s-api.{{ lab_domain }}"
+k8s_api_port: 6443
+
+k8s_pod_cidr: 172.24.0.0/16
+k8s_service_cidr: 172.25.0.0/16
+k8s_dns_domain: cluster.local
+
+# Keep the NoSchedule taint on the control plane unless you deliberately want
+# workloads there (small labs sometimes do).
+k8s_control_plane_schedulable: false
+
+# NodePorts only listen on the cluster network, never on mgmt.
+k8s_nodeport_addresses:
+  - "{{ lab_networks.cluster.cidr }}"
+
+# --- Calico ------------------------------------------------------------------
+# VXLAN *always* (not CrossSubnet): all nodes share one L2, and CrossSubnet
+# would route pod traffic natively with pod IPs as source/destination. That
+# traffic would not match the node-to-node transport-mode selectors and the
+# IPsec guard would (correctly) drop it. See docs/ipsec-design.md section 5.
+calico_encapsulation: VXLAN
+calico_block_size: 26
+# MTU budget on a 1500-byte cluster network:
+#   1500 - 50 (VXLAN) - 40 (ESP transport, AES-GCM-256 worst case) = 1410
+# Rounded down for headroom. Raise both together if you enable jumbo frames.
+calico_mtu: 1400
+# Some CNFs (e.g. a 5G UPF) toggle net.ipv4.ip_forward inside their pod.
+# Calico forbids that unless this is Enabled.
+calico_container_ip_forwarding: Disabled

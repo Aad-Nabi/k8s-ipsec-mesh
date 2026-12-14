@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: libvirt_vm
+  author: kvm-k8s-ipsec-mesh contributors
+  description: Cloud-init guests with stable NIC names and optional CPU pinning, NUMA and hugepages
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

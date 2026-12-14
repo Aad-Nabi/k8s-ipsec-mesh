@@ -1,0 +1,17 @@
+# Secrets and generated material - never commit
+.pki/
+kubeconfig
+*.vault-pass
+.vault_pass*
+inventory/group_vars/all/vault.yml
+
+# Rendered test output
+build/
+build-*/
+
+# Tooling
+.collections/
+*.retry
+__pycache__/
+.venv/
+.ansible/

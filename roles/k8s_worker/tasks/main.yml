@@ -1,0 +1,36 @@
+---
+- name: Already joined?
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: k8s_worker_kubelet_conf
+
+- name: Join the cluster
+  when: not k8s_worker_kubelet_conf.stat.exists
+  block:
+    - name: Render join configuration (contains the bootstrap token)
+      ansible.builtin.template:
+        src: kubeadm-join.yaml.j2
+        dest: "{{ k8s_worker_join_config }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Validate join configuration
+      ansible.builtin.command: kubeadm config validate --config {{ k8s_worker_join_config }}
+      changed_when: false
+
+    - name: Join the node (kubeadm join)
+      ansible.builtin.command: kubeadm join --config {{ k8s_worker_join_config }}
+      changed_when: true
+
+  always:
+    - name: Remove join configuration
+      ansible.builtin.file:
+        path: "{{ k8s_worker_join_config }}"
+        state: absent
+
+- name: Wait for the node to be Ready
+  ansible.builtin.command: >-
+    kubectl --kubeconfig /etc/kubernetes/admin.conf
+    wait --for=condition=Ready --timeout=300s node/{{ inventory_hostname }}
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  changed_when: false

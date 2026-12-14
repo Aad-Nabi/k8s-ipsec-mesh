@@ -1,0 +1,40 @@
+#cloud-config
+# {{ ansible_managed }}
+hostname: {{ vm_name }}
+fqdn: {{ vm_name }}.{{ lab_domain }}
+prefer_fqdn_over_hostname: false
+manage_etc_hosts: false
+
+users:
+  - name: {{ vm_admin_user }}
+    gecos: Lab automation
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - {{ libvirt_vm_ssh_pubkey }}
+
+disable_root: true
+ssh_pwauth: false
+
+package_update: true
+package_upgrade: false
+packages:
+  - qemu-guest-agent
+  - python3-cryptography
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/50-{{ lab_name }}.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+      AllowUsers {{ vm_admin_user }}
+
+runcmd:
+  - [systemctl, enable, --now, qemu-guest-agent]
+  # ssh may be socket-activated (Ubuntu 24.04): only reload if it is running.
+  - [systemctl, try-reload-or-restart, ssh.service]

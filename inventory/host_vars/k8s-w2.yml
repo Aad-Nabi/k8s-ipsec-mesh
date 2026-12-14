@@ -1,0 +1,17 @@
+---
+# VM3 - worker "core" (e.g. 5G core / backend workloads)
+ansible_host: 192.168.150.13
+node_mgmt_ip: 192.168.150.13
+node_cluster_ip: 10.250.10.13
+node_workload_cidr: 10.251.3.0/24
+
+vm_vcpus: 4
+vm_memory_mib: 8192
+vm_disk_gb: 60
+
+# vm_cpuset: [21, 61, 23, 63]
+# vm_numa_node: 1
+# vm_emulator_cpuset: "0-3,40-43"
+
+node_labels:
+  node.k8slab.io/plane: core

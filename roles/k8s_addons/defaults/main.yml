@@ -1,0 +1,9 @@
+---
+k8s_addons_dir: /etc/kubernetes/addons
+k8s_addons_kubectl: kubectl --kubeconfig /etc/kubernetes/admin.conf
+k8s_addons_multus_url: "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v{{ multus_version }}/deployments/multus-daemonset-thick.yml"
+# The release manifest points at the moving "snapshot-thick" tag; pin it.
+k8s_addons_multus_image: "ghcr.io/k8snetworkplumbingwg/multus-cni:v{{ multus_version }}-thick"
+# Upstream's 50Mi limit is known to OOM-kill the thick daemon under load.
+k8s_addons_multus_memory: 300Mi
+k8s_addons_workload_namespace: workload-plane

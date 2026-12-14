@@ -1,0 +1,170 @@
+---
+# ---------------------------------------------------------------------------
+# Kernel prerequisites
+# ---------------------------------------------------------------------------
+- name: Disable swap now
+  ansible.builtin.command: swapoff -a
+  when: ansible_facts['swaptotal_mb'] | int > 0
+  changed_when: true
+
+- name: Disable swap permanently
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'
+
+- name: Kernel modules for container networking
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    mode: "0644"
+
+- name: Load kernel modules
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop: [overlay, br_netfilter]
+
+- name: Kubernetes sysctls
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-k8s.conf
+    reload: true
+  loop: "{{ k8s_node_sysctls | dict2items }}"
+  vars:
+    k8s_node_sysctls:
+      net.ipv4.ip_forward: 1
+      net.bridge.bridge-nf-call-iptables: 1
+      net.bridge.bridge-nf-call-ip6tables: 1
+
+# ---------------------------------------------------------------------------
+# containerd + runc from upstream releases (checksums verified)
+# Ubuntu 24.04's archive containerd lags upstream; pin a current 2.x release.
+# ---------------------------------------------------------------------------
+- name: Installed containerd version
+  ansible.builtin.command: /usr/local/bin/containerd --version
+  register: k8s_node_containerd_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install containerd {{ containerd_version }}
+  when: >-
+    k8s_node_containerd_installed.rc != 0
+    or ('v' ~ containerd_version) not in k8s_node_containerd_installed.stdout
+  block:
+    - name: Download containerd
+      ansible.builtin.get_url:
+        url: "{{ k8s_node_containerd_url }}"
+        dest: /tmp/containerd-{{ containerd_version }}.tar.gz
+        checksum: "sha256:{{ k8s_node_containerd_url }}.sha256sum"
+        mode: "0644"
+
+    - name: Unpack containerd into /usr/local
+      ansible.builtin.unarchive:
+        src: /tmp/containerd-{{ containerd_version }}.tar.gz
+        dest: /usr/local
+        remote_src: true
+      notify: Restart containerd
+
+- name: Install runc {{ runc_version }}
+  ansible.builtin.get_url:
+    url: "{{ k8s_node_runc_url }}"
+    dest: /usr/local/sbin/runc
+    checksum: "sha256:https://github.com/opencontainers/runc/releases/download/v{{ runc_version }}/runc.sha256sum"
+    mode: "0755"
+
+- name: Install the containerd systemd unit
+  ansible.builtin.template:
+    src: containerd.service.j2
+    dest: /etc/systemd/system/containerd.service
+    mode: "0644"
+  notify: Restart containerd
+
+- name: Create the containerd config directory
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: "0755"
+
+- name: Generate the default containerd config (first run only)
+  ansible.builtin.shell: /usr/local/bin/containerd config default > /etc/containerd/config.toml
+  args:
+    creates: /etc/containerd/config.toml
+
+- name: Use the systemd cgroup driver for runc
+  ansible.builtin.replace:
+    path: /etc/containerd/config.toml
+    regexp: '^(\s*)SystemdCgroup = false'
+    replace: '\1SystemdCgroup = true'
+  notify: Restart containerd
+
+- name: Verify SystemdCgroup is enabled
+  ansible.builtin.command: grep -Eq '^\s*SystemdCgroup = true' /etc/containerd/config.toml
+  changed_when: false
+
+- name: Enable and start containerd
+  ansible.builtin.systemd_service:
+    name: containerd
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Point crictl at containerd
+  ansible.builtin.copy:
+    dest: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: {{ k8s_node_cri_socket }}
+      image-endpoint: {{ k8s_node_cri_socket }}
+      timeout: 10
+    mode: "0644"
+
+# ---------------------------------------------------------------------------
+# kubeadm / kubelet / kubectl from pkgs.k8s.io, pinned and held
+# ---------------------------------------------------------------------------
+- name: Kubernetes apt repository (v{{ kubernetes_minor }})
+  ansible.builtin.deb822_repository:
+    name: kubernetes
+    types: deb
+    uris: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/"
+    suites: /
+    signed_by: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/Release.key"
+
+- name: Install kubelet, kubeadm, kubectl {{ kubernetes_version }}
+  ansible.builtin.apt:
+    name: "{{ k8s_node_packages }}"
+    state: present
+    update_cache: true
+    allow_change_held_packages: true
+
+- name: Hold Kubernetes packages (upgrades are a deliberate kubeadm procedure)
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [kubelet, kubeadm, kubectl]
+
+- name: Start the kubelet only after the IPsec guard and strongSwan
+  block:
+    - name: Create the kubelet drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/kubelet.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Install the kubelet ordering drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kubelet.service.d/20-ipsec-ordering.conf
+        content: |
+          # Managed by Ansible
+          [Unit]
+          Wants=ipsec-guard.service strongswan.service
+          After=ipsec-guard.service strongswan.service
+        mode: "0644"
+      notify: Reload systemd
+
+- name: Enable the kubelet (it crash-loops until kubeadm init/join, by design)
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true

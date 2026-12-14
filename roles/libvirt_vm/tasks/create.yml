@@ -1,0 +1,109 @@
+---
+# Creates one guest. Idempotent: an existing domain is left alone (use
+# `make rebuild-vm VM=<name>` to replace it).
+
+- name: "{{ vm_name }} | Validate CPU pinning"
+  ansible.builtin.assert:
+    that:
+      - vm.vm_cpuset | length == vm.vm_vcpus | int
+    fail_msg: "vm_cpuset has {{ vm.vm_cpuset | length }} entries but vm_vcpus is {{ vm.vm_vcpus }}"
+  when: vm.vm_cpuset is defined
+
+- name: "{{ vm_name }} | Does the domain exist?"
+  ansible.builtin.command: virsh --connect {{ libvirt_uri }} dominfo {{ vm_name }}
+  register: vm_dominfo
+  changed_when: false
+  failed_when: false
+
+- name: "{{ vm_name }} | Create guest"
+  when: vm_dominfo.rc != 0
+  block:
+    # A full copy (no backing file): the guest survives base-image updates.
+    - name: "{{ vm_name }} | Clone and grow the base image"
+      ansible.builtin.shell: >-
+        qemu-img convert -f qcow2 -O qcow2 {{ ubuntu_image_file | quote }} {{ vm_disk | quote }}.tmp
+        && qemu-img resize {{ vm_disk | quote }}.tmp {{ vm.vm_disk_gb | int }}G
+        && mv {{ vm_disk | quote }}.tmp {{ vm_disk | quote }}
+      args:
+        creates: "{{ vm_disk }}"
+
+    - name: "{{ vm_name }} | Seed directory"
+      ansible.builtin.file:
+        path: "{{ vm_seed }}"
+        state: directory
+        mode: "0700"
+
+    - name: "{{ vm_name }} | Render cloud-init seed"
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "{{ vm_seed }}/{{ item }}"
+        mode: "0600"
+      loop: [user-data, meta-data, network-config]
+
+    - name: "{{ vm_name }} | Build optional tuning arguments"
+      ansible.builtin.set_fact:
+        vm_tuning_argv: >-
+          {{ (['--cputune=' ~ vm_cputune] if vm.vm_cpuset is defined else [])
+             + (['--numatune=' ~ vm.vm_numa_node ~ ',mode=strict'] if vm.vm_numa_node is defined else [])
+             + (['--memorybacking=hugepages.page0.size=1,hugepages.page0.unit=G'] if vm.vm_hugepages_1g | default(false) | bool else []) }}
+      vars:
+        # vcpupin0.vcpu=0,vcpupin0.cpuset=5,vcpupin1.vcpu=1,vcpupin1.cpuset=45,...
+        vm_cputune: >-
+          {%- for cpu in vm.vm_cpuset | default([]) -%}
+          vcpupin{{ loop.index0 }}.vcpu={{ loop.index0 }},vcpupin{{ loop.index0 }}.cpuset={{ cpu }}{{ ',' if not loop.last }}
+          {%- endfor -%}
+
+    - name: "{{ vm_name }} | Build virt-install arguments"
+      ansible.builtin.set_fact:
+        vm_virt_install_argv: >-
+          {{ ['virt-install',
+              '--connect=' ~ libvirt_uri,
+              '--name=' ~ vm_name,
+              '--osinfo=' ~ vm_osinfo,
+              '--machine=q35',
+              '--cpu=host-passthrough,cache.mode=passthrough',
+              '--vcpus=' ~ vm.vm_vcpus,
+              '--memory=' ~ vm.vm_memory_mib,
+              '--disk=path=' ~ vm_disk ~ ',format=qcow2,bus=virtio,cache=none,discard=unmap',
+              '--network=network=' ~ lab_networks.mgmt.name ~ ',model=virtio,mac=' ~ vm.vm_mac_mgmt,
+              '--network=network=' ~ lab_networks.cluster.name ~ ',model=virtio,mac=' ~ vm.vm_mac_cluster,
+              '--cloud-init=user-data=' ~ vm_seed ~ '/user-data,meta-data=' ~ vm_seed ~ '/meta-data,'
+                ~ 'network-config=' ~ vm_seed ~ '/network-config',
+              '--rng=/dev/urandom',
+              '--graphics=none',
+              '--console=pty,target_type=serial',
+              '--import',
+              '--noautoconsole']
+             + vm_tuning_argv }}
+
+    - name: "{{ vm_name }} | virt-install"
+      ansible.builtin.command:
+        argv: "{{ vm_virt_install_argv }}"
+      changed_when: true
+
+- name: "{{ vm_name }} | Pin the QEMU emulator threads"
+  ansible.builtin.command:
+    argv: [virsh, --connect, "{{ libvirt_uri }}", emulatorpin, "{{ vm_name }}", "{{ vm.vm_emulator_cpuset }}", --config, --live]
+  when:
+    - vm.vm_emulator_cpuset is defined
+    - vm_dominfo.rc != 0
+  changed_when: true
+
+- name: "{{ vm_name }} | Autostart with the hypervisor"
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ vm_name }}"
+    autostart: true
+
+- name: "{{ vm_name }} | Ensure running"
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ vm_name }}"
+    state: running
+
+- name: "{{ vm_name }} | Wait for SSH on the mgmt network"
+  ansible.builtin.wait_for:
+    host: "{{ vm.node_mgmt_ip }}"
+    port: 22
+    search_regex: OpenSSH
+    timeout: "{{ libvirt_vm_ssh_timeout }}"

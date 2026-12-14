@@ -1,0 +1,44 @@
+---
+- name: Kubernetes - container runtime and kubeadm on every node
+  hosts: k8s_cluster
+  become: true
+  roles:
+    - role: k8s_node
+
+- name: Kubernetes - control plane (kubeadm init + Calico)
+  hosts: k8s_control_plane
+  become: true
+  roles:
+    - role: k8s_control_plane
+
+- name: Kubernetes - workers (kubeadm join, one at a time)
+  hosts: k8s_workers
+  become: true
+  serial: 1
+  pre_tasks:
+    - name: Create a short-lived bootstrap token on the control plane
+      ansible.builtin.command: kubeadm token create --ttl 30m --description "{{ lab_name }} worker join"
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      register: k8s_join_token_cmd
+      changed_when: true
+      no_log: true
+
+    - name: Discovery hash of the cluster CA
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt \
+          | openssl pkey -pubin -outform der \
+          | openssl dgst -sha256 -hex | sed 's/^.* //'
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      register: k8s_join_ca_hash_cmd
+      changed_when: false
+
+    - name: Join facts
+      ansible.builtin.set_fact:
+        k8s_join_token: "{{ k8s_join_token_cmd.stdout | trim }}"
+        k8s_join_ca_hash: "sha256:{{ k8s_join_ca_hash_cmd.stdout | trim }}"
+      no_log: true
+  roles:
+    - role: k8s_worker

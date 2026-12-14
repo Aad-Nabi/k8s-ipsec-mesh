@@ -1,0 +1,2 @@
+---
+k8s_worker_join_config: /etc/kubernetes/kubeadm-join.yaml

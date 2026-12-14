@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: node_base
+  author: kvm-k8s-ipsec-mesh contributors
+  description: "Guest baseline - cloud-init wait, packages, time sync, /etc/hosts"
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

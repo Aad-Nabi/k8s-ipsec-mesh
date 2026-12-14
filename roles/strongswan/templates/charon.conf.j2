@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+# Loaded after the package defaults (zz- prefix).
+charon {
+    # Routes are owned by netplan (workload plane) and Calico (pods). Letting
+    # charon install its own routes into table 220 would fight both.
+    install_routes = no
+    install_virtual_ip = no
+
+    # IKE only on the cluster network. Keeps charon from advertising or
+    # probing mgmt / pod / bridge addresses.
+    interfaces_use = {{ if_cluster }}
+
+    # Trap policies make the kernel drop matching packets until the CHILD_SA
+    # exists (net.core.xfrm_larval_drop = 1, the default) - fail closed.
+
+    plugins {
+        # Must never be enabled here: it installs bypass policies for every
+        # locally attached subnet, i.e. it would exempt the cluster network
+        # from the transport-mode policies.
+        bypass-lan {
+            load = no
+        }
+    }
+}

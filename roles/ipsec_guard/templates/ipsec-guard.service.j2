@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Fail-closed nftables guard for the IPsec-protected cluster network
+Documentation=file:///etc/ipsec-guard/guard.nft
+DefaultDependencies=no
+# Load before any interface is configured and before IKE or the kubelet
+# start, so there is no clear-text window at boot.
+Wants=network-pre.target
+Before=network-pre.target strongswan.service kubelet.service shutdown.target
+# If someone enables nftables.service, its `flush ruleset` must run first.
+After=nftables.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/ipsec-guard/guard.nft
+ExecReload=/usr/sbin/nft -f /etc/ipsec-guard/guard.nft
+# Deliberately no ExecStop: stopping the unit must not open the network.
+# Break glass: nft delete table inet {{ ipsec_guard_table }}
+
+[Install]
+WantedBy=sysinit.target

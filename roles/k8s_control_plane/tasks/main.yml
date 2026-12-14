@@ -1,0 +1,122 @@
+---
+# ---------------------------------------------------------------------------
+# kubeadm init
+# ---------------------------------------------------------------------------
+- name: Render kubeadm configuration
+  ansible.builtin.template:
+    src: kubeadm-init.yaml.j2
+    dest: "{{ k8s_cp_kubeadm_config }}"
+    mode: "0600"
+
+- name: Validate kubeadm configuration
+  ansible.builtin.command: kubeadm config validate --config {{ k8s_cp_kubeadm_config }}
+  changed_when: false
+
+- name: Pre-pull control-plane images
+  ansible.builtin.command: kubeadm config images pull --config {{ k8s_cp_kubeadm_config }}
+  args:
+    creates: /etc/kubernetes/admin.conf
+  changed_when: true
+
+- name: Initialise the control plane (kubeadm init)
+  ansible.builtin.command: kubeadm init --config {{ k8s_cp_kubeadm_config }}
+  args:
+    creates: /etc/kubernetes/admin.conf
+  register: k8s_cp_init
+
+- name: Show kubeadm init summary
+  ansible.builtin.debug:
+    msg: "{{ (k8s_cp_init.stdout_lines | default([]))[-12:] }}"
+  when: k8s_cp_init is changed # noqa: no-handler
+
+- name: Kubeconfig for {{ vm_admin_user }}
+  block:
+    - name: Create ~/.kube
+      ansible.builtin.file:
+        path: /home/{{ vm_admin_user }}/.kube
+        state: directory
+        owner: "{{ vm_admin_user }}"
+        group: "{{ vm_admin_user }}"
+        mode: "0700"
+
+    - name: Copy admin.conf
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: /home/{{ vm_admin_user }}/.kube/config
+        remote_src: true
+        owner: "{{ vm_admin_user }}"
+        group: "{{ vm_admin_user }}"
+        mode: "0600"
+
+- name: Wait for the API server
+  ansible.builtin.command: "{{ k8s_cp_kubectl }} get --raw /readyz"
+  register: k8s_cp_readyz
+  until: k8s_cp_readyz.rc == 0
+  retries: 30
+  delay: 5
+  changed_when: false
+
+# ---------------------------------------------------------------------------
+# Calico (Tigera operator)
+# ---------------------------------------------------------------------------
+- name: Addons directory
+  ansible.builtin.file:
+    path: "{{ k8s_cp_addons_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Download Calico operator manifests v{{ calico_version }}
+  ansible.builtin.get_url:
+    url: "{{ k8s_cp_calico_base_url }}/{{ item }}"
+    dest: "{{ k8s_cp_addons_dir }}/calico-{{ calico_version }}-{{ item }}"
+    mode: "0644"
+  loop:
+    - operator-crds.yaml
+    - tigera-operator.yaml
+  register: k8s_cp_calico_manifests
+
+- name: Is the Tigera operator deployed?
+  ansible.builtin.command: "{{ k8s_cp_kubectl }} -n tigera-operator get deployment tigera-operator"
+  register: k8s_cp_tigera_present
+  failed_when: false
+  changed_when: false
+
+- name: Apply Calico CRDs and operator (server-side apply, the CRDs are large)
+  ansible.builtin.command: >-
+    {{ k8s_cp_kubectl }} apply --server-side --force-conflicts
+    -f {{ k8s_cp_addons_dir }}/calico-{{ calico_version }}-{{ item }}
+  loop:
+    - operator-crds.yaml
+    - tigera-operator.yaml
+  when: k8s_cp_calico_manifests is changed or k8s_cp_tigera_present.rc != 0
+  changed_when: true
+
+- name: Render Calico Installation
+  ansible.builtin.template:
+    src: calico-installation.yaml.j2
+    dest: "{{ k8s_cp_addons_dir }}/calico-installation.yaml"
+    mode: "0644"
+  register: k8s_cp_calico_installation
+
+- name: Wait for the operator CRDs to be established
+  ansible.builtin.command: >-
+    {{ k8s_cp_kubectl }} wait --for=condition=Established --timeout=120s
+    crd/installations.operator.tigera.io crd/apiservers.operator.tigera.io
+  changed_when: false
+
+- name: Apply Calico Installation
+  ansible.builtin.command: "{{ k8s_cp_kubectl }} apply -f {{ k8s_cp_addons_dir }}/calico-installation.yaml"
+  register: k8s_cp_calico_apply
+  changed_when: "'created' in k8s_cp_calico_apply.stdout or 'configured' in k8s_cp_calico_apply.stdout"
+
+- name: Wait until Calico reports Available
+  ansible.builtin.command: "{{ k8s_cp_kubectl }} wait --for=condition=Available --timeout=30s tigerastatus/calico"
+  register: k8s_cp_calico_ready
+  until: k8s_cp_calico_ready.rc == 0
+  retries: 30
+  delay: 10
+  changed_when: false
+
+- name: Wait for the control-plane node to be Ready
+  ansible.builtin.command: "{{ k8s_cp_kubectl }} wait --for=condition=Ready --timeout=300s node/{{ inventory_hostname }}"
+  changed_when: false

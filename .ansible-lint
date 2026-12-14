@@ -1,0 +1,15 @@
+---
+profile: production
+exclude_paths:
+  - build/
+  - build-hub/
+  - build-ppk/
+  - .pki/
+  - .github/
+  - examples/
+skip_list:
+  # Role variables deliberately share lab-wide names from inventory
+  # (lab_networks, ipsec_*, k8s_*): one source of truth for every role.
+  - var-naming[no-role-prefix]
+  # Task names are prefixed with the VM name inside loops on purpose.
+  - name[template]

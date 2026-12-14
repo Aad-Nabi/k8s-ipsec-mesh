@@ -1,0 +1,15 @@
+---
+- name: Read the admin SSH public key from the controller
+  ansible.builtin.set_fact:
+    libvirt_vm_ssh_pubkey: "{{ lookup('ansible.builtin.file', vm_admin_ssh_pubkey_file) }}"
+
+- name: Create each guest
+  ansible.builtin.include_tasks: create.yml
+  loop: "{{ groups['k8s_cluster'] }}"
+  loop_control:
+    loop_var: vm_name
+  vars:
+    # Lazy references into the guest's own host_vars/group_vars.
+    vm: "{{ hostvars[vm_name] }}"
+    vm_disk: "{{ libvirt_image_dir }}/{{ vm_name }}.qcow2"
+    vm_seed: "{{ vm_seed_dir }}/{{ vm_name }}"

@@ -1,0 +1,8 @@
+---
+# `netplan generate` first so that a bad file fails here instead of half-way
+# through `netplan apply`. The mgmt interface definition does not change, so
+# the SSH session survives the apply.
+- name: Apply netplan
+  ansible.builtin.shell: netplan generate && netplan apply
+  when: not (render_only | bool)
+  changed_when: true

@@ -1,0 +1,20 @@
+---
+# Order matters: handlers run in the order they are defined here.
+- name: Restart strongswan
+  ansible.builtin.systemd_service:
+    name: strongswan.service
+    state: restarted
+  when: not (render_only | bool)
+
+- name: Reload strongswan credentials
+  ansible.builtin.command: swanctl --load-creds --noprompt
+  when: not (render_only | bool)
+  changed_when: true
+
+# --load-all also (re)loads credentials. Changed connections apply to new
+# SAs; existing SAs keep their old parameters until they are re-established
+# (`swanctl --terminate --ike <name>` on the initiator forces it).
+- name: Reload strongswan connections
+  ansible.builtin.command: swanctl --load-all --noprompt
+  when: not (render_only | bool)
+  changed_when: true
